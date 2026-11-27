@@ -407,6 +407,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
 (function () {
   'use strict';
 
+  var APP_VERSION = '11';
   var LS_KEY = 'eyedrops.state.v1', LS_CHIME = 'eyedrops.chime';
   var DAY = 864e5, EARLY_GRACE = 10 * 60000, GAP = 5 * 60000, KEEP_DAYS = 400, MAX_STEPS = 6;
   var EYES = { both: ['Both eyes', 'OU'], left: ['Left eye', 'OS'], right: ['Right eye', 'OD'] };
@@ -1130,6 +1131,11 @@ textarea { min-height: 4.5rem; resize: vertical; }
       h('h2', null, 'Where your log is saved'),
       h('p', { id: 'sync' }, SYNC[syncState]),
       h('p', null, 'App updates keep your medicines and history.')));
+
+    app.append(h('section', { class: 'group' },
+      h('h2', null, 'App version'),
+      h('p', null, 'Version ' + APP_VERSION + '. If a new feature is missing, the app is still showing an older copy.'),
+      h('button', { type: 'button', class: 'secondary', id: 'app-update', onclick: updateApp }, 'Get the latest version')));
   }
 
   /* ---------- calendar export: repeating events with alerts, as an .ics file ---------- */
@@ -1200,6 +1206,22 @@ textarea { min-height: 4.5rem; resize: vertical; }
       setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
       toast('Reminders file created. Open it to add them to Calendar.');
     } catch (e) { toast('Could not create the reminders file here.'); }
+  }
+
+  /* ---------- updating: drop the saved copy of the app (never the data) and load it fresh ---------- */
+  async function updateApp() {
+    toast('Loading the latest version…');
+    try {
+      if (navigator.serviceWorker) {
+        var regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(function (r) { return r.update().catch(function () {}); }));
+      }
+      if (window.caches) {
+        var keys = await caches.keys();
+        await Promise.all(keys.filter(function (k) { return k.indexOf('medicine-tracker-') === 0; }).map(function (k) { return caches.delete(k); }));
+      }
+    } catch (e) {}
+    location.reload();
   }
 
   /* ---------- backup ---------- */
