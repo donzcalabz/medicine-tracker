@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Medicine Tracker</title>
+<meta name="description" content="Countdown to the next dose of each medicine, a tap to log it, and a 7-day record.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#EAF1F4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B181E" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Medicines">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* standalone shell: what the Claude viewer used to provide */
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); color-scheme: light; }
+body { margin: 0; -webkit-tap-highlight-color: transparent; }
+img { max-width: 100%; }
+[hidden] { display: none !important; }
+button, select, input { touch-action: manipulation; }
+
+/* Layout: one phone-width column. Each medicine is a card led by its countdown;
+   a row of icons under it (teardrops, capsules...) is the day's ledger, one per dose. */
+:root {
+  --bg: #EAF1F4;
+  --surface: #FFFFFF;
+  --ink: #12303A;
+  --muted: #56707A;
+  --line: #D0DDE3;
+  --accent: #0B7A8A;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #D7EDF1;
+  --due: #A84F06;
+  --due-soft: #FBE9D0;
+  --ok: #1B7449;
+  --ok-soft: #D9F0E3;
+  --danger: #B3261E;
+  --scrim: rgba(8, 22, 28, .55);
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B181E; --surface: #13252D; --ink: #E3EEF1; --muted: #93AAB2; --line: #284049;
+    --accent: #4FC4D3; --accent-ink: #05232A; --accent-soft: #17393F;
+    --due: #F3B45F; --due-soft: #3A2B12; --ok: #70D4A1; --ok-soft: #14352A;
+    --danger: #FF8A80; --scrim: rgba(0, 0, 0, .6);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B181E; --surface: #13252D; --ink: #E3EEF1; --muted: #93AAB2; --line: #284049;
+  --accent: #4FC4D3; --accent-ink: #05232A; --accent-soft: #17393F;
+  --due: #F3B45F; --due-soft: #3A2B12; --ok: #70D4A1; --ok-soft: #14352A;
+  --danger: #FF8A80; --scrim: rgba(0, 0, 0, .6);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+}
+h1, h2, h3, p, ol { margin: 0; }
+ol { padding: 0; list-style: none; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.wrap {
+  max-width: 34rem; margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 1.25rem 5rem;
+  display: grid; gap: 1rem;
+}
+
+/* header */
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: 1.9rem; line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
+.summary { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+#app { display: grid; gap: 1rem; }
+
+/* drop card */
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+  padding: 1.1rem; display: grid; gap: 1rem; min-width: 0;
+}
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.card-head > div { min-width: 0; }
+.card h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; line-height: 1.2; overflow-wrap: anywhere; }
+.meta { font-size: .88rem; color: var(--muted); }
+
+.status { display: grid; gap: .35rem; }
+.pill {
+  justify-self: start; display: inline-flex; align-items: center; gap: .4rem;
+  font-size: .78rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  padding: .22rem .6rem; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.pill::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.card.due .pill { background: var(--due-soft); color: var(--due); }
+.card.done .pill { background: var(--ok-soft); color: var(--ok); }
+.count {
+  font-family: var(--font-display); font-weight: 700; font-size: clamp(2.6rem, 14vw, 3.5rem);
+  line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+}
+.card.due .count { color: var(--due); }
+.card.done .count { color: var(--ok); }
+.sub { font-size: .92rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: .3rem; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .9s linear; }
+
+/* teardrop ledger */
+.slots { display: flex; flex-wrap: wrap; gap: .3rem .15rem; }
+.slots li { flex: 1 0 2.9rem; max-width: 4.5rem; display: flex; justify-content: center; }
+.slot {
+  width: 100%; min-height: 3.6rem; padding: .25rem 0; border: 0; border-radius: 12px; background: none;
+  display: grid; justify-items: center; align-content: start; gap: .1rem;
+  font-size: .72rem; line-height: 1.15; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.slot svg { width: 1.7rem; height: 1.7rem; }
+.slot path { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.slot .t { font-weight: 600; }
+.slot.taken { color: var(--ink); }
+.slot.taken path { fill: var(--accent); stroke: var(--accent); }
+.slot.next path { fill: var(--accent-soft); stroke: var(--accent); }
+.slot.next { color: var(--accent); }
+.card.due .slot.next path { fill: var(--due-soft); stroke: var(--due); }
+.card.due .slot.next { color: var(--due); }
+.slot.late path { stroke-dasharray: 2.5 2.5; }
+.slot.late .t { font-weight: 400; font-style: italic; }
+button.slot:hover, button.slot.editing { background: var(--accent-soft); }
+.note { font-size: .86rem; color: var(--muted); }
+.note.warn { color: var(--due); }
+
+/* controls */
+.actions { display: grid; gap: .5rem; }
+.row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.row > * { flex: 1 1 8rem; }
+.primary, .secondary {
+  min-height: 3.25rem; padding: .8rem 1rem; border-radius: 14px;
+  font-weight: 600; font-size: 1rem; width: 100%;
+}
+.primary { background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent); }
+.primary:hover { filter: brightness(1.06); }
+.secondary { background: var(--surface); border: 1px solid var(--line); }
+.secondary:hover { border-color: var(--accent); }
+.secondary.danger { color: var(--danger); }
+.ghost { background: none; border: 0; padding: .4rem .5rem; margin: -.4rem -.5rem; border-radius: 8px; font-weight: 600; color: var(--accent); flex: none; }
+.ghost:hover { text-decoration: underline; }
+.add { border-style: dashed; background: none; }
+
+.panel { background: var(--bg); border-radius: 14px; padding: .8rem; display: grid; gap: .6rem; }
+.panel label, .field label { font-size: .88rem; font-weight: 600; }
+.panel .row > .secondary, .panel .row > .primary { min-height: 2.75rem; padding: .5rem .8rem; }
+input[type="time"], input[type="text"], input[type="number"], select {
+  width: 100%; min-height: 2.75rem; padding: .5rem .7rem; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); font-size: 16px;
+}
+.err { font-size: .88rem; color: var(--danger); }
+
+/* week */
+.week { display: grid; gap: .75rem; padding: .25rem .15rem 0; }
+.week h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; }
+.week h3 { font-size: .88rem; font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .4rem; }
+.day { display: grid; gap: .25rem; justify-items: center; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.day .track { width: 100%; height: 3rem; border-radius: 8px; background: var(--line); display: flex; align-items: flex-end; overflow: hidden; }
+.day .fill { width: 100%; background: var(--accent); opacity: .55; }
+.day.full .fill { background: var(--ok); opacity: 1; }
+.day.today { color: var(--ink); font-weight: 600; }
+.day.today .track { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* footer */
+footer { display: grid; gap: .5rem; font-size: .86rem; color: var(--muted); padding: .25rem .15rem 0; }
+.check { display: flex; align-items: center; gap: .6rem; color: var(--ink); font-size: .92rem; }
+.check input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); flex: none; }
+
+/* toast */
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100% - 32px); z-index: 20;
+  background: var(--ink); color: var(--bg);
+  padding: .7rem 1rem; border-radius: 14px; font-size: .95rem;
+  display: flex; align-items: center; gap: 1rem;
+}
+#toast button { background: none; border: 0; padding: .2rem .1rem; font-weight: 700; color: inherit; text-decoration: underline; }
+
+/* dialog */
+dialog {
+  border: 0; border-radius: 20px; padding: 1.25rem;
+  width: min(26rem, calc(100vw - 32px));
+  background: var(--surface); color: var(--ink);
+}
+dialog::backdrop { background: var(--scrim); }
+dialog form { display: grid; gap: .9rem; }
+dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; }
+.field { display: grid; gap: .3rem; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+
+@media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <p class="eyebrow" id="today"></p>
+      <h1>Medicines</h1>
+    </div>
+    <p class="summary" id="summary"></p>
+  </header>
+
+  <main id="app"></main>
+
+  <section class="week" id="week" aria-label="Last 7 days"></section>
+
+  <footer>
+    <label class="check" for="chime"><input type="checkbox" id="chime"> Chime when a dose is due</label>
+    <p>The chime only plays while this page is open. For a reminder when it's closed, pair it with a phone alarm.</p>
+    <p id="sync"></p>
+  </footer>
+</div>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <form id="dlg-form" novalidate>
+    <h2 id="dlg-title">Edit medicine</h2>
+    <div class="field">
+      <label for="f-kind">Type</label>
+      <select id="f-kind">
+        <option value="drops">Eye drops</option>
+        <option value="tablet">Tablet or capsule</option>
+        <option value="liquid">Liquid or syrup</option>
+        <option value="inhaler">Inhaler</option>
+        <option value="injection">Injection</option>
+        <option value="cream">Cream or ointment</option>
+        <option value="other">Something else</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-name">Name</label>
+      <input type="text" id="f-name" maxlength="40" placeholder="Eye drops" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="f-dose">Dose each time (optional)</label>
+      <input type="text" id="f-dose" maxlength="30" placeholder="1 drop" autocomplete="off">
+    </div>
+    <div class="field" id="f-eye-field">
+      <label for="f-eye">Which eye</label>
+      <select id="f-eye">
+        <option value="both">Both eyes (OU)</option>
+        <option value="left">Left eye (OS)</option>
+        <option value="right">Right eye (OD)</option>
+      </select>
+    </div>
+    <div class="pair">
+      <div class="field">
+        <label for="f-every">Every (hours)</label>
+        <input type="number" id="f-every" min="0.25" max="24" step="0.25" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="f-perday">Times a day</label>
+        <input type="number" id="f-perday" min="1" max="12" step="1" inputmode="numeric">
+      </div>
+    </div>
+    <p class="note" id="f-hint"></p>
+    <p class="err" id="f-err" hidden></p>
+    <div class="row">
+      <button type="button" class="secondary" id="f-cancel">Cancel</button>
+      <button type="submit" class="primary" id="f-save">Save</button>
+    </div>
+    <button type="button" class="secondary danger" id="f-delete">Delete this medicine</button>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+
+  var LS_KEY = 'eyedrops.state.v1', LS_CHIME = 'eyedrops.chime';
+  var DAY = 864e5, EARLY_GRACE = 10 * 60000, GAP = 5 * 60000, KEEP_DAYS = 60;
+  var EYES = { both: ['Both eyes', 'OU'], left: ['Left eye', 'OS'], right: ['Right eye', 'OD'] };
+  var KINDS = {
+    drops: { short: 'Eye drops', name: 'Eye drops', noun: 'drop', did: 'I put my drop in', hint: 'Tap the button when you put the drop in.', doseEx: '1 drop',
+      icon: '<path d="M12 2.5C12 2.5 5 10.4 5 15.2a7 7 0 0 0 14 0C19 10.4 12 2.5 12 2.5Z"/>' },
+    tablet: { short: 'Tablet', name: 'Tablet', noun: 'dose', did: 'I took it', hint: 'Tap the button when you take it.', doseEx: '1 tablet',
+      icon: '<path transform="rotate(45 12 12)" d="M12 2.5A4.5 4.5 0 0 1 16.5 7v10a4.5 4.5 0 0 1-9 0V7A4.5 4.5 0 0 1 12 2.5Z"/>' },
+    liquid: { short: 'Liquid', name: 'Syrup', noun: 'dose', did: 'I took it', hint: 'Tap the button when you take it.', doseEx: '5 ml',
+      icon: '<path d="M9.5 2.5h5v3.2L17 9v10.5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9l2.5-3.3Z"/>' },
+    inhaler: { short: 'Inhaler', name: 'Inhaler', noun: 'dose', did: 'I used it', hint: 'Tap the button when you use it.', doseEx: '2 puffs',
+      icon: '<path d="M9 2.5h5.5V12H18v9.5H9Z"/>' },
+    injection: { short: 'Injection', name: 'Injection', noun: 'dose', did: 'I took it', hint: 'Tap the button when you take it.', doseEx: '10 units',
+      icon: '<path d="M9.5 7h5v9.5h-5ZM12 16.5v5M9 2.5h6M12 2.5V7"/>' },
+    cream: { short: 'Cream', name: 'Cream', noun: 'dose', did: 'I applied it', hint: 'Tap the button when you apply it.', doseEx: 'thin layer',
+      icon: '<path d="M7.5 3.5h9l-1.3 13H8.8ZM10 16.5h4v4h-4Z"/>' },
+    other: { short: 'Medicine', name: 'Medicine', noun: 'dose', did: 'I took it', hint: 'Tap the button when you take it.', doseEx: '1 dose',
+      icon: '<path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z"/>' }
+  };
+  function iconSvg(kind) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + KINDS[kind].icon + '</svg>'; }
+
+  /* ---------- helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      var v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'html') el.innerHTML = v; /* static markup only, never user text */
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (var i = 2; i < arguments.length; i++) {
+      var c = arguments[i];
+      if (c == null || c === false) continue;
+      el.append(c.nodeType ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+  function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function sod(t) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function eod(t) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); }
+  var tf = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+  function fmtTime(t) { return tf.format(new Date(t)); }
+  function timeParts(t) {
+    var main = '', per = '';
+    tf.formatToParts(new Date(t)).forEach(function (p) { if (p.type === 'dayPeriod') per = p.value; else main += p.value; });
+    return [main.trim(), per];
+  }
+  function fmtCount(ms) {
+    var s = Math.max(0, Math.ceil(ms / 1000)), hh = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60;
+    return hh ? hh + ':' + pad(mm) + ':' + pad(ss) : mm + ':' + pad(ss);
+  }
+  function fmtDur(ms) {
+    var m = Math.round(ms / 60000);
+    if (m < 1) return 'under a minute';
+    var hh = Math.floor(m / 60), mm = m % 60;
+    return ((hh ? hh + ' h ' : '') + (mm || !hh ? mm + ' min' : '')).trim();
+  }
+  function newId() { return 'd' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
+
+  /* ---------- state ---------- */
+  function defaults() {
+    return { v: 1, drops: [{ id: 'd1', name: 'Eye drops', kind: 'drops', dose: '', eye: 'both', every: 3, perDay: 6 }], log: {} };
+  }
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.drops)) return defaults();
+    var out = { v: 1, drops: [], log: {} };
+    raw.drops.forEach(function (d) {
+      if (!d || typeof d.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(d.id)) return;
+      out.drops.push({
+        id: d.id,
+        name: String(d.name || 'Eye drops').slice(0, 40),
+        kind: KINDS.hasOwnProperty(d.kind) ? d.kind : 'drops', /* entries saved before types existed were eye drops */
+        dose: String(d.dose || '').slice(0, 30),
+        eye: EYES[d.eye] ? d.eye : 'both',
+        every: clamp(+d.every || 3, 0.25, 24),
+        perDay: Math.round(clamp(+d.perDay || 6, 1, 12))
+      });
+    });
+    var log = raw.log && typeof raw.log === 'object' ? raw.log : {};
+    out.drops.forEach(function (d) {
+      var a = Array.isArray(log[d.id]) ? log[d.id].filter(function (t) { return typeof t === 'number' && isFinite(t); }) : [];
+      a.sort(function (x, y) { return x - y; });
+      out.log[d.id] = a;
+    });
+    return out;
+  }
+
+  var state = defaults();
+  var pending = false;          /* local changes not yet confirmed in the account */
+  var ui = { confirm: null, edit: null, editVal: '', editErr: '' };
+  var lastStatus = {}, lastMinute = -1;
+
+  try {
+    var cached = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+    if (cached && cached.state) { state = normalize(cached.state); pending = !!cached.pending; }
+  } catch (e) {}
+  function cache() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify({ state: state, pending: pending })); } catch (e) {}
+  }
+  function find(id) { for (var i = 0; i < state.drops.length; i++) if (state.drops[i].id === id) return state.drops[i]; return null; }
+
+  /* ---------- schedule ---------- */
+  function plan(d, now) {
+    var all = state.log[d.id] || [];
+    var s = sod(now), e = eod(now), every = d.every * 3600e3;
+    var today = all.filter(function (t) { return t >= s && t < e; });
+    var last = all.length ? all[all.length - 1] : null;
+    var left = Math.max(0, d.perDay - today.length);
+    var status, dueAt = null;
+    if (left === 0) status = 'done';
+    else if (last != null && last + every > now) { status = 'wait'; dueAt = last + every; }
+    else { status = 'due'; dueAt = last != null ? last + every : null; }
+    var slots = today.map(function (t) { return { t: t, kind: 'taken' }; });
+    var base = status === 'wait' ? dueAt : now, late = 0;
+    for (var i = 0; i < left; i++) {
+      var t = base + i * every, isLate = t >= e;
+      if (isLate) late++;
+      slots.push({ t: t, kind: i === 0 ? 'next' : 'plan', late: isLate });
+    }
+    return { status: status, dueAt: dueAt, last: last, today: today, left: left, slots: slots, late: late, every: every, end: e };
+  }
+  function overText(d, p, now) {
+    if (p.today.length) return 'Was due at ' + fmtTime(p.dueAt) + ', ' + fmtDur(now - p.dueAt) + ' ago';
+    var span = (d.perDay - 1) * p.every, latest = p.end - span;
+    if (d.perDay > 1 && span < DAY && now <= latest) return 'Start by ' + fmtTime(latest) + ' to fit all ' + d.perDay + ' before midnight.';
+    return KINDS[d.kind].hint;
+  }
+  function metaLine(d, p) {
+    var k = KINDS[d.kind], bits = [];
+    if (d.kind !== 'other' && d.name.toLowerCase() !== k.short.toLowerCase()) bits.push(k.short);
+    if (d.dose) bits.push(d.dose);
+    if (d.kind === 'drops') bits.push(EYES[d.eye][0] + ' (' + EYES[d.eye][1] + ')');
+    bits.push('every ' + fmtDur(p.every), d.perDay + '× a day');
+    return bits.join(' · ');
+  }
+
+  /* ---------- actions ---------- */
+  function prune(now) {
+    var cut = sod(now) - KEEP_DAYS * DAY;
+    for (var k in state.log) state.log[k] = state.log[k].filter(function (t) { return t >= cut; });
+  }
+  function logDrop(id, force) {
+    var d = find(id); if (!d) return;
+    var now = Date.now(), p = plan(d, now);
+    if (!force && (p.status === 'done' || (p.status === 'wait' && p.dueAt - now > EARLY_GRACE))) {
+      ui.confirm = id; render(); return;
+    }
+    ui.confirm = null;
+    (state.log[id] || (state.log[id] = [])).push(now);
+    state.log[id].sort(function (x, y) { return x - y; });
+    prune(now);
+    save(); render();
+    toast('Logged at ' + fmtTime(now), function () { removeEntry(id, now); });
+  }
+  function removeEntry(id, t) {
+    var a = state.log[id]; if (!a) return;
+    state.log[id] = a.filter(function (x) { return x !== t; });
+    if (ui.edit && ui.edit.id === id && ui.edit.t === t) ui.edit = null;
+    save(); render();
+  }
+  function startEdit(id, t) {
+    if (ui.edit && ui.edit.id === id && ui.edit.t === t) { ui.edit = null; render(); return; }
+    var d = new Date(t);
+    ui.edit = { id: id, t: t }; ui.editVal = pad(d.getHours()) + ':' + pad(d.getMinutes()); ui.editErr = '';
+    ui.confirm = null;
+    render();
+  }
+  function saveEdit() {
+    var ed = ui.edit; if (!ed) return;
+    var m = /^(\d{1,2}):(\d{2})/.exec(ui.editVal || '');
+    if (!m) { ui.editErr = 'Enter a time.'; render(); return; }
+    var d = new Date(ed.t), old = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    var nt = ed.t;
+    if (pad(+m[1]) + ':' + m[2] !== old) { d.setHours(+m[1], +m[2], 0, 0); nt = d.getTime(); }
+    if (nt > Date.now()) { ui.editErr = "That time hasn't happened yet."; render(); return; }
+    var a = state.log[ed.id] || [], i = a.indexOf(ed.t);
+    if (i >= 0) {
+      while (nt !== ed.t && a.indexOf(nt) >= 0) nt++;
+      a[i] = nt; a.sort(function (x, y) { return x - y; });
+      save();
+    }
+    ui.edit = null; render();
+  }
+
+  /* ---------- render ---------- */
+  var app = $('app');
+  function isTyping() {
+    var a = document.activeElement;
+    return !!a && (a.tagName === 'INPUT' || a.tagName === 'SELECT') && a.type !== 'checkbox';
+  }
+  function slotEl(d, sl, n) {
+    var parts = timeParts(sl.t);
+    var kids = [h('span', { html: iconSvg(d.kind) }), h('span', { class: 't' }, parts[0]), parts[1] ? h('span', null, parts[1]) : null];
+    if (sl.kind === 'taken') {
+      var editing = ui.edit && ui.edit.id === d.id && ui.edit.t === sl.t;
+      return h('button', {
+        type: 'button', class: 'slot taken' + (editing ? ' editing' : ''), id: 'slot-' + d.id + '-' + sl.t,
+        'aria-label': 'Dose ' + n + ', taken at ' + fmtTime(sl.t) + '. Change or remove.',
+        'aria-expanded': editing ? 'true' : 'false',
+        onclick: function () { startEdit(d.id, sl.t); }
+      }, kids[0], kids[1], kids[2]);
+    }
+    return h('div', {
+      class: 'slot ' + sl.kind + (sl.late ? ' late' : ''),
+      'aria-label': 'Dose ' + n + ', planned for ' + fmtTime(sl.t) + (sl.late ? ' tomorrow' : '')
+    }, kids[0], kids[1], kids[2]);
+  }
+  function card(d, now) {
+    var p = plan(d, now);
+    lastStatus[d.id] = p.status;
+    var noun = KINDS[d.kind].noun;
+    var el = h('section', { class: 'card ' + p.status, 'aria-label': d.name });
+
+    el.append(h('div', { class: 'card-head' },
+      h('div', null,
+        h('h2', null, d.name),
+        h('p', { class: 'meta' }, metaLine(d, p))),
+      h('button', { type: 'button', class: 'ghost', id: 'edit-' + d.id, onclick: function () { openDialog(d.id); } }, 'Edit')));
+
+    var st = h('div', { class: 'status' });
+    if (p.status === 'wait') {
+      st.append(
+        h('span', { class: 'pill' }, 'Next ' + noun + ' in'),
+        h('div', { class: 'count', 'data-count': d.id }, fmtCount(p.dueAt - now)),
+        h('p', { class: 'sub' }, 'Due at ' + fmtTime(p.dueAt) + ' · last ' + noun + ' ' + fmtTime(p.last)),
+        h('div', { class: 'bar', role: 'presentation' }, h('i', { 'data-bar': d.id, style: 'width:' + barPct(p, now) + '%' })));
+    } else if (p.status === 'due') {
+      st.append(
+        h('span', { class: 'pill' }, p.today.length ? 'Time for your ' + noun : 'First ' + noun + ' of the day'),
+        h('div', { class: 'count' }, 'Due now'),
+        h('p', { class: 'sub', 'data-over': d.id }, overText(d, p, now)));
+    } else {
+      st.append(
+        h('span', { class: 'pill' }, 'Done for today'),
+        h('div', { class: 'count' }, p.today.length + ' of ' + d.perDay),
+        h('p', { class: 'sub' }, 'Last ' + noun + ' at ' + fmtTime(p.last) + '. The count starts again at midnight.'));
+    }
+    el.append(st);
+
+    var ol = h('ol', { class: 'slots', 'aria-label': 'Today' });
+    p.slots.forEach(function (sl, i) { ol.append(h('li', null, slotEl(d, sl, i + 1))); });
+    el.append(ol);
+    if (p.late) el.append(h('p', { class: 'note warn' },
+      'At this pace ' + (p.late === 1 ? 'the last ' + noun : 'the last ' + p.late + ' ' + noun + 's') + ' would fall after midnight.'));
+
+    if (ui.edit && ui.edit.id === d.id) {
+      var inp = h('input', { type: 'time', id: 'edit-time', value: ui.editVal, oninput: function (ev) { ui.editVal = ev.target.value; } });
+      el.append(h('div', { class: 'panel' },
+        h('label', { for: 'edit-time' }, 'Time of this ' + noun),
+        inp,
+        ui.editErr ? h('p', { class: 'err' }, ui.editErr) : null,
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'primary', id: 'edit-save', onclick: saveEdit }, 'Save time'),
+          h('button', { type: 'button', class: 'secondary danger', id: 'edit-remove', onclick: function () { removeEntry(ui.edit.id, ui.edit.t); } }, 'Remove'),
+          h('button', { type: 'button', class: 'secondary', id: 'edit-close', onclick: function () { ui.edit = null; render(); } }, 'Close'))));
+    }
+
+    var others = state.drops.filter(function (o) {
+      if (o.id === d.id || o.kind !== 'drops' || d.kind !== 'drops') return false;
+      var a = state.log[o.id] || [];
+      return a.length && now - a[a.length - 1] < GAP && now - a[a.length - 1] >= 0;
+    });
+    if (others.length && p.status !== 'done') el.append(h('p', { class: 'note' },
+      'You just logged ' + others[0].name + '. Different eye drops are usually spaced about 5 minutes apart.'));
+
+    var act = h('div', { class: 'actions' });
+    if (ui.confirm === d.id) {
+      act.append(
+        h('p', { class: 'note warn' }, p.status === 'done'
+          ? 'You already logged all ' + d.perDay + ' for today. Log one more?'
+          : 'Only ' + fmtDur(now - p.last) + ' since the last ' + noun + '. It is due at ' + fmtTime(p.dueAt) + '.'),
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'secondary', id: 'cancel-' + d.id, onclick: function () { ui.confirm = null; render(); } }, 'Cancel'),
+          h('button', { type: 'button', class: 'primary', id: 'force-' + d.id, onclick: function () { logDrop(d.id, true); } }, 'Log anyway')));
+    } else if (p.status === 'done') {
+      act.append(h('button', { type: 'button', class: 'secondary', id: 'log-' + d.id, onclick: function () { logDrop(d.id); } }, 'Log an extra ' + noun));
+    } else {
+      act.append(h('button', { type: 'button', class: 'primary', id: 'log-' + d.id, onclick: function () { logDrop(d.id); } },
+        KINDS[d.kind].did + (p.today.length < d.perDay ? ' (' + (p.today.length + 1) + ' of ' + d.perDay + ')' : '')));
+    }
+    el.append(act);
+    return el;
+  }
+  function barPct(p, now) { return clamp((now - p.last) / p.every * 100, 0, 100).toFixed(2); }
+
+  function renderWeek(now) {
+    var wk = $('week'); wk.textContent = '';
+    if (!state.drops.length) return;
+    wk.append(h('h2', null, 'Last 7 days'));
+    var wf = new Intl.DateTimeFormat([], { weekday: 'short' });
+    state.drops.forEach(function (d) {
+      if (state.drops.length > 1) wk.append(h('h3', null, d.name));
+      var row = h('div', { class: 'days' }), a = state.log[d.id] || [], base = new Date(now);
+      for (var i = 6; i >= 0; i--) {
+        var s = new Date(base.getFullYear(), base.getMonth(), base.getDate() - i).getTime();
+        var e = new Date(base.getFullYear(), base.getMonth(), base.getDate() - i + 1).getTime();
+        var n = a.filter(function (t) { return t >= s && t < e; }).length;
+        row.append(h('div', { class: 'day' + (i === 0 ? ' today' : '') + (n >= d.perDay ? ' full' : '') },
+          h('span', null, n + '/' + d.perDay),
+          h('div', { class: 'track' }, h('div', { class: 'fill', style: 'height:' + clamp(n / d.perDay * 100, 0, 100) + '%' })),
+          h('span', null, i === 0 ? 'Today' : wf.format(new Date(s)))));
+      }
+      wk.append(row);
+    });
+  }
+
+  function render() {
+    var now = Date.now();
+    var act = document.activeElement, fid = act && app.contains(act) ? act.id : '';
+    lastStatus = {};
+    lastMinute = Math.floor(now / 60000);
+    $('today').textContent = new Intl.DateTimeFormat([], { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(now));
+    var taken = 0, target = 0;
+    app.textContent = '';
+    state.drops.forEach(function (d) {
+      var c = card(d, now); app.append(c);
+      var s = sod(now), e = eod(now);
+      taken += Math.min(d.perDay, (state.log[d.id] || []).filter(function (t) { return t >= s && t < e; }).length);
+      target += d.perDay;
+    });
+    if (!state.drops.length) {
+      app.append(h('section', { class: 'card' },
+        h('h2', null, 'No medicines set up'),
+        h('p', { class: 'meta' }, 'Add a medicine with how often you take it, and the countdown starts with your first log.')));
+    }
+    app.append(h('button', { type: 'button', class: 'secondary add', id: 'add-drop', onclick: function () { openDialog(null); } },
+      state.drops.length ? 'Add another medicine' : 'Add a medicine'));
+    $('summary').textContent = target ? taken + ' of ' + target + ' today' : '';
+    renderWeek(now);
+    if (fid) { var f = $(fid); if (f) f.focus({ preventScroll: true }); }
+  }
+
+  function tick() {
+    var now = Date.now(), need = false;
+    state.drops.forEach(function (d) {
+      var p = plan(d, now), was = lastStatus[d.id];
+      if (was && was !== p.status) { need = true; if (was === 'wait' && p.status === 'due') chime(); }
+      var c = app.querySelector('[data-count="' + d.id + '"]');
+      if (c && p.status === 'wait') c.textContent = fmtCount(p.dueAt - now);
+      var b = app.querySelector('[data-bar="' + d.id + '"]');
+      if (b && p.status === 'wait') b.style.width = barPct(p, now) + '%';
+    });
+    if (Math.floor(now / 60000) !== lastMinute && !isTyping()) need = true;
+    if (need) render();
+  }
+
+  /* ---------- toast ---------- */
+  var toastEl = $('toast'), toastTimer = 0;
+  function hideToast() { clearTimeout(toastTimer); toastEl.hidden = true; toastEl.textContent = ''; }
+  function toast(msg, undo) {
+    hideToast();
+    toastEl.append(h('span', null, msg));
+    if (undo) toastEl.append(h('button', { type: 'button', id: 'undo', onclick: function () { hideToast(); undo(); } }, 'Undo'));
+    toastEl.hidden = false;
+    toastTimer = setTimeout(hideToast, 7000);
+  }
+
+  /* ---------- chime ---------- */
+  var actx = null, chimeBox = $('chime'), chimeOn = true;
+  try { chimeOn = localStorage.getItem(LS_CHIME) !== 'off'; } catch (e) {}
+  chimeBox.checked = chimeOn;
+  chimeBox.addEventListener('change', function () {
+    chimeOn = chimeBox.checked;
+    try { localStorage.setItem(LS_CHIME, chimeOn ? 'on' : 'off'); } catch (e) {}
+    if (chimeOn) { armAudio(); chime(); }
+  });
+  function armAudio() {
+    try {
+      if (!actx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) actx = new AC(); }
+      if (actx && actx.state === 'suspended') actx.resume().catch(function () {});
+    } catch (e) {}
+  }
+  document.addEventListener('pointerdown', armAudio, { passive: true });
+  document.addEventListener('keydown', armAudio);
+  function chime() {
+    if (!chimeOn || !actx) return;
+    try {
+      var t0 = actx.currentTime + 0.02;
+      [659.25, 880, 659.25, 880].forEach(function (f, i) {
+        var o = actx.createOscillator(), g = actx.createGain(), t = t0 + i * 0.28 + (i > 1 ? 0.35 : 0);
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.3, t + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+        o.connect(g); g.connect(actx.destination);
+        o.start(t); o.stop(t + 0.65);
+      });
+    } catch (e) {}
+  }
+
+  /* ---------- drop settings dialog ---------- */
+  var dlg = $('dlg'), dlgId = null, delArmed = false;
+  var fName = $('f-name'), fEye = $('f-eye'), fEvery = $('f-every'), fPer = $('f-perday'), fErr = $('f-err'), fDel = $('f-delete');
+  var fKind = $('f-kind'), fDose = $('f-dose');
+  function syncKind() {
+    var k = KINDS[fKind.value] || KINDS.other;
+    $('f-eye-field').hidden = fKind.value !== 'drops';
+    fName.placeholder = k.name; fDose.placeholder = k.doseEx;
+  }
+  fKind.addEventListener('change', syncKind);
+  function updateHint() {
+    var ev = parseFloat(fEvery.value), n = parseInt(fPer.value, 10), hint = $('f-hint');
+    if (!(ev >= 0.25 && ev <= 24) || !(n >= 1 && n <= 12)) { hint.textContent = ''; return; }
+    if (n === 1) { hint.textContent = 'Once a day.'; return; }
+    var span = (n - 1) * ev * 3600e3;
+    hint.textContent = n + ' doses every ' + fmtDur(ev * 3600e3) + ' take ' + fmtDur(span) + ' from first to last. ' +
+      (span < DAY ? 'Start by ' + fmtTime(eod(Date.now()) - span) + ' to finish before midnight.' : 'That does not fit in one day.');
+  }
+  function openDialog(id) {
+    dlgId = id; delArmed = false;
+    var d = id ? find(id) : { name: '', kind: 'tablet', dose: '', eye: 'both', every: 8, perDay: 3 };
+    if (!d) return;
+    $('dlg-title').textContent = id ? 'Edit medicine' : 'Add a medicine';
+    fKind.value = d.kind; fName.value = d.name; fDose.value = d.dose; fEye.value = d.eye; fEvery.value = d.every; fPer.value = d.perDay;
+    syncKind();
+    fErr.hidden = true; fDel.hidden = !id; fDel.textContent = 'Delete this medicine';
+    updateHint();
+    if (dlg.showModal) { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  }
+  function closeDialog() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  fEvery.addEventListener('input', updateHint);
+  fPer.addEventListener('input', updateHint);
+  $('f-cancel').addEventListener('click', closeDialog);
+  fDel.addEventListener('click', function () {
+    if (!delArmed) { delArmed = true; fDel.textContent = 'Tap again to delete this medicine and its history'; return; }
+    state.drops = state.drops.filter(function (d) { return d.id !== dlgId; });
+    delete state.log[dlgId];
+    ui.edit = null; ui.confirm = null;
+    save(); closeDialog(); render();
+  });
+  $('dlg-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var every = parseFloat(fEvery.value), per = parseInt(fPer.value, 10);
+    var msg = !(every >= 0.25 && every <= 24) ? 'Hours between drops must be from 0.25 to 24.'
+      : !(per >= 1 && per <= 12) ? 'Times a day must be from 1 to 12.' : '';
+    if (msg) { fErr.textContent = msg; fErr.hidden = false; return; }
+    var kind = KINDS.hasOwnProperty(fKind.value) ? fKind.value : 'other';
+    var vals = { name: fName.value.trim().slice(0, 40) || KINDS[kind].name, kind: kind, dose: fDose.value.trim().slice(0, 30),
+      eye: EYES[fEye.value] ? fEye.value : 'both', every: every, perDay: per };
+    var d = dlgId ? find(dlgId) : null;
+    if (d) { d.name = vals.name; d.kind = vals.kind; d.dose = vals.dose; d.eye = vals.eye; d.every = vals.every; d.perDay = vals.perDay; }
+    else { vals.id = newId(); state.drops.push(vals); state.log[vals.id] = []; }
+    save(); closeDialog(); render();
+  });
+
+  /* ---------- saving: account when available, this device otherwise ---------- */
+  var ref = null, cloudReady = false, inFlight = false, dirty = false, loadTimer = 0, syncEl = $('sync');
+  var SYNC = {
+    local: 'Your log is saved on this device only. Removing the app from your Home Screen deletes it.',
+    loading: 'Loading your saved log…',
+    stale: "Can't reach your saved data yet. Showing this device's copy.",
+    ok: 'Saved to your account. Open this page on any of your devices to see the same log.',
+    saving: 'Saving…',
+    error: "Couldn't save to your account. Your log is kept on this device and your next change will retry."
+  };
+  var syncState = 'local';
+  function setSync(s) { syncState = s; syncEl.textContent = SYNC[s]; }
+  setSync('local');
+
+  function save() {
+    pending = true; cache();
+    if (ref && cloudReady) push();
+  }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function setOnce(body) {
+    try { await ref.set(body); }
+    catch (e) {
+      var code = e && e.code;
+      if (code === 'invalid_argument' || code === 'quota_exceeded' || code === 'revoked' || code === 'not_granted') throw e;
+      await wait(700 + Math.random() * 600);
+      await ref.set(body);
+    }
+  }
+  async function push() {
+    if (inFlight) { dirty = true; return; }
+    inFlight = true; setSync('saving');
+    try {
+      do { dirty = false; await setOnce(JSON.parse(JSON.stringify(state))); } while (dirty);
+      pending = false; cache(); setSync('ok');
+    } catch (e) { setSync('error'); }
+    finally { inFlight = false; }
+  }
+  function mergeRemote(remote) {
+    /* keep this device's unsaved logs, add anything the account already has */
+    var merged = normalize(remote);
+    state.drops.forEach(function (d) {
+      if (!merged.drops.some(function (m) { return m.id === d.id; })) return;
+      var set = {}; (merged.log[d.id] || []).concat(state.log[d.id] || []).forEach(function (t) { set[t] = 1; });
+      merged.log[d.id] = Object.keys(set).map(Number).sort(function (x, y) { return x - y; });
+    });
+    return merged;
+  }
+  function onSnap(snap) {
+    var first = false;
+    if (!snap.metadata.fromCache) { clearTimeout(loadTimer); if (!cloudReady) { cloudReady = true; first = true; } }
+    if (inFlight || dirty || snap.metadata.hasPendingWrites) return;
+    if (first && pending) {
+      if (snap.exists) state = mergeRemote(snap.data());
+      render(); push(); return;
+    }
+    if (snap.exists && !(pending && !cloudReady)) {
+      state = normalize(snap.data());
+      if (ui.edit && !find(ui.edit.id)) ui.edit = null;
+      cache(); render();
+    }
+    if (cloudReady && syncState !== 'error') setSync('ok');
+  }
+  async function connect() {
+    var db = null, uid = null;
+    try {
+      if (window.claude && window.claude.use) {
+        var got = await Promise.all([window.claude.use('user'), window.claude.use('db')]);
+        db = got[1];
+        uid = got[0] ? await got[0].id() : null;
+      }
+    } catch (e) {}
+    if (!db || !uid) return;
+    try { ref = db.doc('data/users/' + uid + '/tracker'); } catch (e) { ref = null; return; }
+    setSync('loading');
+    loadTimer = setTimeout(function () { if (syncState === 'loading') setSync('stale'); }, 10000);
+    ref.onSnapshot(onSnap, function () { clearTimeout(loadTimer); ref = null; cloudReady = false; setSync('local'); });
+  }
+
+  /* ---------- go ---------- */
+  render();
+  setInterval(tick, 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+  connect();
+})();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () { navigator.serviceWorker.register('./sw.js').catch(function () {}); });
+}
+</script>
+</body>
+</html>
