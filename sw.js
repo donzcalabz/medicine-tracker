@@ -1,4 +1,5 @@
-const CACHE = 'medicine-tracker-v7';
+const CACHE = 'medicine-tracker-v8';
+const EXPORT = 'hygieia-export';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -8,7 +9,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== EXPORT).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -20,6 +21,14 @@ self.addEventListener('fetch', (e) => {
   const sameOrigin = url.origin === self.location.origin;
   const fonts = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (!sameOrigin && !fonts) return;
+
+  // The calendar reminders file the app just generated: hand it back as a real file.
+  if (sameOrigin && /\/reminders\.ics$/.test(url.pathname)) {
+    e.respondWith(caches.open(EXPORT)
+      .then((c) => c.match(url.origin + url.pathname))
+      .then((r) => r || new Response('No reminders file yet.', { status: 404 })));
+    return;
+  }
 
   // The page itself: newest version when online, saved copy when offline or slow.
   if (req.mode === 'navigate') {

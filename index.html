@@ -1083,6 +1083,13 @@ textarea { min-height: 4.5rem; resize: vertical; }
       h('p', null, 'When a dose comes due while the app is open, an alarm covers the screen until you answer it. The app cannot alert you while it is closed, so pair it with a phone alarm.'),
       h('button', { type: 'button', class: 'secondary', id: 'alarm-test', onclick: function () { armAudio(); chime(); toast('That is the alarm sound. If you heard nothing, check the silent switch and volume.'); } }, 'Test the sound')));
 
+    app.append(h('section', { class: 'group' },
+      h('h2', null, 'Alerts when the app is closed'),
+      h('p', null, 'Put your schedule into the phone’s Calendar, which alerts you on the Home Screen and lock screen at each dose time.'),
+      h('button', { type: 'button', class: 'primary', id: 'cal-export', onclick: exportCalendar }, 'Add reminders to Calendar'),
+      h('p', null, 'Medicines taken every few hours get planned times counted from ' + everyAnchorText() +
+        '. After you change a schedule, add the reminders again; Calendar updates the ones it already has.')));
+
     var meals = h('section', { class: 'group' },
       h('h2', null, 'Meal times'),
       h('p', null, 'Used for doses set before, with or after a meal.'));
@@ -1123,6 +1130,76 @@ textarea { min-height: 4.5rem; resize: vertical; }
       h('h2', null, 'Where your log is saved'),
       h('p', { id: 'sync' }, SYNC[syncState]),
       h('p', null, 'App updates keep your medicines and history.')));
+  }
+
+  /* ---------- calendar export: repeating events with alerts, as an .ics file ---------- */
+  function icsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+  function icsDT(t) { var d = new Date(t); return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()); }
+  /* every-few-hours doses have no fixed clock time, so plan them from today's first dose, or from breakfast */
+  function everyAnchor(m) {
+    var s = sod(Date.now()), ev = events(m.id).filter(function (x) { return x.t >= s; });
+    if (ev.length) { var d = new Date(ev[0].t); return d.getHours() * 60 + d.getMinutes(); }
+    return hm(state.meals.breakfast);
+  }
+  function everyAnchorText() { return 'your first dose today, or from breakfast (' + slotLabel({ time: state.meals.breakfast }) + ') if none is logged yet'; }
+  function buildIcs() {
+    var now = Date.now(), today = sod(now), n = 0, BY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+    var stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Hygieia//Medicine Tracker//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Hygieia'];
+    state.meds.forEach(function (m) {
+      var s0 = parseDay(m.start), acc = 0;
+      m.steps.forEach(function (st, i) {
+        var open = i === m.steps.length - 1 && m.after === 'keep';
+        var from = addDays(s0, acc), to = open ? null : addDays(s0, acc + st.days - 1);
+        acc += st.days;
+        if (to != null && to < today) return;
+        var doses = [];
+        if (st.mode === 'at') {
+          st.at.forEach(function (sl) { doses.push({ min: slotMin(sl), label: sl.meal ? cap(slotLabel(sl)) : '' }); });
+        } else {
+          var a = everyAnchor(m);
+          for (var k = 0; k < st.perDay; k++) { var v = Math.round(a + k * st.every * 60); if (v >= 1440) break; doses.push({ min: v, label: '' }); }
+        }
+        doses.sort(function (x, y) { return x.min - y.min; });
+        doses.forEach(function (dz, j) {
+          var d = Math.max(from, today);
+          if (m.dow) for (var g = 0; g < 7 && m.dow.indexOf(new Date(d).getDay()) < 0; g++) d = addDays(d, 1);
+          if (to != null && d > to) return;
+          var start = new Date(d); start.setHours(0, dz.min, 0, 0);
+          var rule = (m.dow ? 'FREQ=WEEKLY;BYDAY=' + m.dow.map(function (x) { return BY[x]; }).join(',') : 'FREQ=DAILY') +
+            (to != null ? ';UNTIL=' + icsDT(addDays(to, 1) - 1000) : '');
+          var title = m.name + (m.dose ? ' \u00b7 ' + m.dose : '');
+          L.push('BEGIN:VEVENT', 'UID:' + m.id + '-' + i + '-' + j + '@hygieia', 'DTSTAMP:' + stamp, 'SEQUENCE:' + Math.floor(now / 1000),
+            'SUMMARY:' + icsEsc(title), 'DESCRIPTION:' + icsEsc((dz.label ? dz.label + '. ' : '') + 'Open Hygieia to log it.'),
+            'DTSTART:' + icsDT(start.getTime()), 'DURATION:PT5M', 'RRULE:' + rule,
+            'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(title), 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+          n++;
+        });
+      });
+    });
+    L.push('END:VCALENDAR');
+    return n ? L.join('\r\n') + '\r\n' : '';
+  }
+  async function exportCalendar() {
+    var ics = buildIcs();
+    if (!ics) { toast('There is no active schedule to add.'); return; }
+    if (window.claude && window.claude.use) { toast('Calendar reminders work in the installed app, not on this Claude page.'); return; }
+    /* served back by the app's own address, so the phone offers "Add to Calendar" */
+    try {
+      if (window.caches && navigator.serviceWorker && navigator.serviceWorker.controller) {
+        var c = await caches.open('hygieia-export');
+        await c.put(new URL('reminders.ics', location.href).href, new Response(ics, { headers: {
+          'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="hygieia-reminders.ics"' } }));
+        location.href = 'reminders.ics?t=' + Date.now();
+        return;
+      }
+    } catch (e) {}
+    try {
+      var url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+      var a = h('a', { href: url, download: 'hygieia-reminders.ics' }); document.body.append(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+      toast('Reminders file created. Open it to add them to Calendar.');
+    } catch (e) { toast('Could not create the reminders file here.'); }
   }
 
   /* ---------- backup ---------- */
