@@ -328,6 +328,18 @@ textarea { min-height: 4.5rem; resize: vertical; }
 .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
 .trio .field label { font-size: .74rem; color: var(--muted); font-weight: 600; }
 .trio input { min-height: 2.5rem; padding: .4rem .55rem; }
+.slotrow { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
+.slotrow select, .slotrow input { min-height: 2.5rem; padding: .4rem .55rem; }
+.minwrap { display: flex; align-items: center; gap: .35rem; font-size: .85rem; color: var(--muted); min-width: 0; }
+.dows { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; }
+.dow { position: relative; display: block; }
+.dow input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.dow span {
+  display: grid; place-items: center; min-height: 2.6rem; border-radius: 10px; font-size: .8rem; font-weight: 600;
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+}
+.dow input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.dow input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
 .endbox { background: var(--accent-soft); border-radius: 12px; padding: .6rem .75rem; font-size: .86rem; }
 
 @media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
@@ -468,11 +480,44 @@ textarea { min-height: 4.5rem; resize: vertical; }
   /* ---------- state ---------- */
   function defaults() {
     return { v: 2, meds: [{ id: 'd1', name: 'Eye drops', kind: 'drops', dose: '', eye: 'both', color: 'teal',
-      start: dayKey(Date.now()), steps: [{ perDay: 6, every: 3, days: 7 }], after: 'keep' }], log: {}, skips: {} };
+      start: dayKey(Date.now()), steps: [{ perDay: 6, every: 3, days: 7, mode: 'every' }], after: 'keep', dow: null }], log: {}, skips: {},
+      meals: { breakfast: '07:00', lunch: '12:00', dinner: '19:00' } };
   }
+  /* meal times, weekdays and set-time doses */
+  var MEALS = ['breakfast', 'lunch', 'dinner'], MEAL_DEF = { breakfast: '07:00', lunch: '12:00', dinner: '19:00' };
+  var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function hm(str) { var m = /^(\d{1,2}):(\d{2})$/.exec(str || ''); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; }
+  function cleanMeals(x) { var o = {}; MEALS.forEach(function (k) { o[k] = x && hm(x[k]) != null ? x[k] : MEAL_DEF[k]; }); return o; }
+  function cleanDow(a) {
+    if (!Array.isArray(a)) return null;
+    var o = []; for (var d = 0; d < 7; d++) if (a.indexOf(d) >= 0) o.push(d);
+    return o.length && o.length < 7 ? o : null;   /* null means every day */
+  }
+  /* a set-time dose is either a clock time or a meal with an offset, e.g. 30 min before breakfast */
+  function cleanSlot(x) {
+    x = x || {};
+    if (MEALS.indexOf(x.meal) >= 0) {
+      var rel = x.rel === 'after' || x.rel === 'with' ? x.rel : 'before';
+      return { meal: x.meal, rel: rel, min: rel === 'with' ? 0 : Math.round(clamp(+x.min || 0, 0, 240)) };
+    }
+    return { time: hm(x.time) != null ? x.time : '08:00' };
+  }
+  function slotMin(sl) {
+    if (!sl.meal) return hm(sl.time);
+    return clamp(hm(state.meals[sl.meal]) + (sl.rel === 'before' ? -sl.min : sl.rel === 'after' ? sl.min : 0), 0, 1439);
+  }
+  function slotAt(sl, dayStart) { var d = new Date(dayStart); d.setHours(0, slotMin(sl), 0, 0); return d.getTime(); }
+  function slotLabel(sl) {
+    if (!sl.meal) return fmtTime(slotAt(sl, sod(Date.now())));
+    return sl.rel === 'with' ? 'with ' + sl.meal : (sl.min ? fmtDur(sl.min * 60000) + ' ' : '') + sl.rel + ' ' + sl.meal;
+  }
+  function onDay(m, t) { return !m.dow || m.dow.indexOf(new Date(t).getDay()) >= 0; }
   function cleanStep(s) {
     s = s || {};
-    return { perDay: Math.round(clamp(+s.perDay || 1, 1, 12)), every: clamp(+s.every || 3, 0.25, 24), days: Math.round(clamp(+s.days || 7, 1, 365)) };
+    var out = { perDay: Math.round(clamp(+s.perDay || 1, 1, 12)), every: clamp(+s.every || 3, 0.25, 24), days: Math.round(clamp(+s.days || 7, 1, 365)), mode: 'every' };
+    if (s.mode === 'at' && Array.isArray(s.at) && s.at.length) { out.mode = 'at'; out.at = s.at.slice(0, 12).map(cleanSlot); out.perDay = out.at.length; }
+    return out;
   }
   function times(a) {
     a = Array.isArray(a) ? a.filter(function (t) { return typeof t === 'number' && isFinite(t); }) : [];
@@ -483,7 +528,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
     if (!raw || typeof raw !== 'object') return defaults();
     var list = Array.isArray(raw.meds) ? raw.meds : Array.isArray(raw.drops) ? raw.drops : null;
     if (!list) return defaults();
-    var out = { v: 2, meds: [], log: {}, skips: {} };
+    var out = { v: 2, meds: [], log: {}, skips: {}, meals: cleanMeals(raw.meals) };
     var log = raw.log && typeof raw.log === 'object' ? raw.log : {};
     var skips = raw.skips && typeof raw.skips === 'object' ? raw.skips : {};
     list.forEach(function (d) {
@@ -499,7 +544,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
         dose: String(d.dose || '').slice(0, 30),
         eye: EYES[d.eye] ? d.eye : 'both',
         color: COLORS.indexOf(d.color) >= 0 ? d.color : COLORS[out.meds.length % COLORS.length],
-        start: start, steps: steps, after: d.after === 'end' ? 'end' : 'keep'
+        start: start, steps: steps, after: d.after === 'end' ? 'end' : 'keep', dow: cleanDow(d.dow)
       });
       out.log[d.id] = l;
       out.skips[d.id] = times(skips[d.id]);
@@ -546,9 +591,27 @@ textarea { min-height: 4.5rem; resize: vertical; }
       .concat((state.skips[id] || []).map(function (t) { return { t: t, skip: true }; }));
     return ev.sort(function (a, b) { return a.t - b.t; });
   }
+  /* doses at set times: the next one is simply the next scheduled time not yet logged or skipped */
+  function planAt(m, si, now) {
+    var s = sod(now), e = eod(now);
+    var sl = si.step.at.map(function (x) { return { t: slotAt(x, s), slot: x }; }).sort(function (a, b) { return a.t - b.t; });
+    var ev = events(m.id);
+    var today = ev.filter(function (x) { return x.t >= s && x.t < e; });
+    var took = today.filter(function (x) { return !x.skip; }).length;
+    var n = today.length, left = Math.max(0, sl.length - n), status, dueAt = null, label = '';
+    if (!left) status = 'done';
+    else { dueAt = sl[n].t; label = sl[n].slot.meal ? slotLabel(sl[n].slot) : ''; status = now >= dueAt ? 'due' : 'wait'; }
+    var slots = today.map(function (x) { return { t: x.t, kind: x.skip ? 'skip' : 'taken' }; });
+    for (var i = n; i < sl.length; i++) slots.push({ t: sl[i].t, kind: i === n ? 'next' : 'plan', late: false });
+    var from = n ? today[n - 1].t : s;
+    return { status: status, si: si, at: true, label: label, perDay: sl.length, dueAt: dueAt, last: ev.length ? ev[ev.length - 1] : null,
+      today: today, taken: took, left: left, slots: slots, late: 0, every: 0, end: e, from: from, span: Math.max(1, (dueAt || now) - from) };
+  }
   function plan(m, now) {
     var si = stepInfo(m, now);
     if (si.state !== 'on') return { status: si.state, si: si };
+    if (!onDay(m, now)) return { status: 'off', si: si };
+    if (si.step.mode === 'at') return planAt(m, si, now);
     var st = si.step, every = st.every * 3600e3, s = sod(now), e = eod(now);
     var ev = events(m.id);
     var today = ev.filter(function (x) { return x.t >= s && x.t < e; });
@@ -567,10 +630,10 @@ textarea { min-height: 4.5rem; resize: vertical; }
       slots.push({ t: t, kind: i === 0 ? 'next' : 'plan', late: isLate });
     }
     return { status: status, si: si, perDay: st.perDay, dueAt: dueAt, last: last, today: today, taken: taken,
-      left: left, slots: slots, late: late, every: every, end: e };
+      left: left, slots: slots, late: late, every: every, end: e, from: last ? last.t : s, span: every };
   }
   function overText(m, p, now) {
-    if (p.today.length && p.dueAt) return 'Was due at ' + fmtTime(p.dueAt) + ', ' + fmtDur(now - p.dueAt) + ' ago';
+    if (p.dueAt && (p.today.length || p.at)) return (p.label ? cap(p.label) + '. ' : '') + 'Was due at ' + fmtTime(p.dueAt) + ', ' + fmtDur(now - p.dueAt) + ' ago';
     var span = (p.perDay - 1) * p.every, latest = p.end - span;
     if (p.perDay > 1 && span < DAY && now <= latest) return 'Start by ' + fmtTime(latest) + ' to fit all ' + p.perDay + ' before midnight.';
     return KINDS[m.kind].hint;
@@ -582,8 +645,14 @@ textarea { min-height: 4.5rem; resize: vertical; }
     if (m.kind === 'drops') bits.push(EYES[m.eye][0] + ' (' + EYES[m.eye][1] + ')');
     return bits.join(' · ');
   }
+  function timingText(st) {
+    if (st.mode !== 'at') return 'every ' + fmtDur(st.every * 3600e3);
+    return st.at.slice().sort(function (a, b) { return slotMin(a) - slotMin(b); }).map(slotLabel).join(', ');
+  }
+  function dowText(m) { return m.dow ? m.dow.map(function (d) { return DOW[d]; }).join(', ') : ''; }
   function scheduleLine(m, si) {
-    var bits = [si.step.perDay + '× a day', 'every ' + fmtDur(si.step.every * 3600e3)];
+    var bits = [si.step.perDay + '× a day', timingText(si.step)];
+    if (m.dow) bits.push(dowText(m));
     if (si.days) bits.push('day ' + si.day + ' of ' + si.days);
     if (si.next) bits.push('then ' + si.next.perDay + '× a day');
     else if (si.days) bits.push('then ends');
@@ -594,7 +663,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
       var open = i === m.steps.length - 1 && m.after === 'keep';
       return s.perDay + '× a day' + (open ? '' : ' for ' + s.days + (s.days === 1 ? ' day' : ' days'));
     });
-    return parts.join(', then ');
+    return parts.join(', then ') + (m.steps.length === 1 && m.steps[0].mode === 'at' ? ' · ' + timingText(m.steps[0]) : '') + (m.dow ? ' · ' + dowText(m) : '');
   }
 
   /* ---------- actions ---------- */
@@ -721,7 +790,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
       'aria-label': 'Dose ' + n + ', planned for ' + fmtTime(sl.t) + (sl.late ? ' tomorrow' : '')
     }, icon, t1, t2);
   }
-  function barPct(p, now) { return clamp((now - p.last.t) / p.every * 100, 0, 100).toFixed(2); }
+  function barPct(p, now) { return clamp((now - p.from) / p.span * 100, 0, 100).toFixed(2); }
 
   function bodyEl(m, p, now) {
     var noun = KINDS[m.kind].noun, el = h('div', { class: 'body', id: 'body-' + m.id });
@@ -730,7 +799,8 @@ textarea { min-height: 4.5rem; resize: vertical; }
       st.append(
         h('span', { class: 'pill' }, 'Next ' + noun + ' in'),
         h('div', { class: 'count', 'data-count': m.id }, fmtCount(p.dueAt - now)),
-        h('p', { class: 'sub' }, 'Due at ' + fmtTime(p.dueAt) + ' · ' + (p.last.skip ? 'skipped ' : 'last ' + noun + ' ') + fmtTime(p.last.t)),
+        h('p', { class: 'sub' }, 'Due at ' + fmtTime(p.dueAt) + (p.label ? ' · ' + p.label
+          : p.last ? ' · ' + (p.last.skip ? 'skipped ' : 'last ' + noun + ' ') + fmtTime(p.last.t) : '')),
         h('div', { class: 'bar', role: 'presentation' }, h('i', { 'data-bar': m.id, style: 'width:' + barPct(p, now) + '%' })));
     } else if (p.status === 'due') {
       st.append(
@@ -792,6 +862,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
       act.append(
         h('p', { class: 'note warn' }, p.status === 'done'
           ? 'All ' + p.perDay + ' for today are already logged. Log one more?'
+          : p.at ? 'This one is scheduled for ' + fmtTime(p.dueAt) + (p.label ? ' (' + p.label + ')' : '') + '.'
           : 'Only ' + fmtDur(now - p.last.t) + ' since the last one. It is due at ' + fmtTime(p.dueAt) + '.'),
         h('div', { class: 'row' },
           h('button', { type: 'button', class: 'secondary', id: 'cancel-' + m.id, onclick: function () { ui.confirm = null; render(); } }, 'Cancel'),
@@ -824,7 +895,8 @@ textarea { min-height: 4.5rem; resize: vertical; }
     } else if (open) {
       meta = scheduleLine(m, p.si);
     } else {
-      meta = p.taken + ' of ' + p.perDay + (p.status === 'wait' ? ' · due ' + fmtTime(p.dueAt) : m.dose ? ' · ' + m.dose : '');
+      meta = p.taken + ' of ' + p.perDay + (p.label && p.status !== 'done' ? ' · ' + p.label
+        : p.status === 'wait' ? ' · due ' + fmtTime(p.dueAt) : m.dose ? ' · ' + m.dose : '');
       stateText = p.status === 'wait' ? fmtCount(p.dueAt - now) : p.status === 'due' ? 'Due now' : 'Done';
     }
     var main = h('button', {
@@ -859,7 +931,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
     var open = openId(), took = 0, target = 0, due = 0, shown = 0;
     state.meds.forEach(function (m) {
       var p = plan(m, now);
-      if (p.status === 'ended') { lastStatus[m.id] = 'ended'; return; }
+      if (p.status === 'ended' || p.status === 'off') { lastStatus[m.id] = p.status; return; }
       shown++;
       app.append(card(m, now, open === m.id));
       if (p.status === 'future') return;
@@ -870,7 +942,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
       app.append(h('section', { class: 'group' },
         h('h2', null, state.meds.length ? 'Nothing scheduled today' : 'No medicines set up'),
         h('p', null, state.meds.length
-          ? 'Every medicine has reached the end of its schedule. Their history is in the Calendar.'
+          ? 'No medicine is scheduled for today. Past doses are in the Calendar.'
           : 'Add a medicine with how often you take it, and the countdown starts with your first log.')));
     }
     app.append(h('button', { type: 'button', class: 'secondary add', id: 'add-med', onclick: function () { openDialog(null); } },
@@ -886,9 +958,10 @@ textarea { min-height: 4.5rem; resize: vertical; }
   function dayStats(m, s) {
     var e = addDays(s, 1), si = stepInfo(m, s);
     var ev = events(m.id).filter(function (x) { return x.t >= s && x.t < e; });
-    if (si.state !== 'on' && !ev.length) return null;
+    var sched = si.state === 'on' && onDay(m, s);
+    if (!sched && !ev.length) return null;
     var took = ev.filter(function (x) { return !x.skip; }).length;
-    return { ev: ev, taken: took, skipped: ev.length - took, target: si.state === 'on' ? si.step.perDay : 0 };
+    return { ev: ev, taken: took, skipped: ev.length - took, target: sched ? si.step.perDay : 0 };
   }
   function dayClass(s, today) {
     if (s > today) return 'fut';
@@ -993,6 +1066,20 @@ textarea { min-height: 4.5rem; resize: vertical; }
       h('h2', null, 'Reminders'),
       h('label', { class: 'check', for: 'chime' }, cb, 'Chime when a dose is due'),
       h('p', null, 'The chime only plays while the app is open. For a reminder when it is closed, pair it with a phone alarm.')));
+
+    var meals = h('section', { class: 'group' },
+      h('h2', null, 'Meal times'),
+      h('p', null, 'Used for doses set before, with or after a meal.'));
+    var mealRow = h('div', { class: 'trio' });
+    MEALS.forEach(function (k) {
+      mealRow.append(h('div', { class: 'field' }, h('label', { for: 'meal-' + k }, cap(k)),
+        h('input', { type: 'time', id: 'meal-' + k, value: state.meals[k], onchange: function (ev) {
+          if (hm(ev.target.value) == null) return;
+          state.meals[k] = ev.target.value; save();
+        } })));
+    });
+    meals.append(mealRow);
+    app.append(meals);
 
     var armed = ui.restoreArmed;
     app.append(h('section', { class: 'group' },
@@ -1159,8 +1246,15 @@ textarea { min-height: 4.5rem; resize: vertical; }
     var m = id ? find(id) : null;
     if (id && !m) return;
     form = m ? JSON.parse(JSON.stringify(m)) : { id: null, name: '', kind: 'tablet', dose: '', eye: 'both', color: nextColor(),
-      start: dayKey(Date.now()), steps: [{ perDay: 3, every: 8, days: 7 }], after: 'keep' };
-    form.steps = form.steps.map(function (s) { return { perDay: String(s.perDay), every: String(s.every), days: String(s.days) }; });
+      start: dayKey(Date.now()), steps: [{ perDay: 3, every: 8, days: 7, mode: 'every' }], after: 'keep', dow: null };
+    form.steps = form.steps.map(function (s) {
+      return { mode: s.mode === 'at' ? 'at' : 'every', perDay: String(s.perDay), every: String(s.every), days: String(s.days),
+        at: (s.at || []).map(function (x) {
+          return x.meal ? { when: x.meal + '-' + x.rel, time: '08:00', min: String(x.min || 30) } : { when: 'clock', time: x.time, min: '30' };
+        }) };
+    });
+    var dow = form.dow;
+    form.dow = DOW.map(function (_, d) { return !dow || dow.indexOf(d) >= 0; });
     delArmed = false; formErr = '';
     renderForm();
     /* nothing is focused on open, so no picker or keyboard pops up by itself */
@@ -1233,6 +1327,14 @@ textarea { min-height: 4.5rem; resize: vertical; }
       h('div', { class: 'field' }, h('label', { for: 'f-start' }, 'Start date'),
         h('input', { type: 'date', id: 'f-start', value: form.start, oninput: function (ev) { form.start = ev.target.value; refreshDates(); } })));
 
+    var dows = h('div', { class: 'dows' });
+    DOW.forEach(function (name, d) {
+      dows.append(h('label', { class: 'dow' },
+        h('input', { type: 'checkbox', id: 'f-dow-' + d, checked: form.dow[d], onchange: function (ev) { form.dow[d] = ev.target.checked; } }),
+        h('span', null, name)));
+    });
+    put(formEl, h('fieldset', { class: 'field' }, h('legend', null, 'Days of the week'), dows));
+
     form.steps.forEach(function (s, i) {
       var open = i === form.steps.length - 1 && form.after === 'keep';
       function num(key, label, attrs) {
@@ -1240,20 +1342,57 @@ textarea { min-height: 4.5rem; resize: vertical; }
         return h('div', { class: 'field' }, h('label', { for: id }, label),
           h('input', Object.assign({ type: 'number', id: id, value: s[key], oninput: function (ev) { s[key] = ev.target.value; refreshDates(); } }, attrs)));
       }
-      put(formEl,h('div', { class: 'step' },
+      var daysField = open
+        ? h('div', { class: 'field' }, h('label', null, 'For (days)'), h('input', { type: 'text', value: 'ongoing', disabled: true, 'aria-label': 'For days: ongoing' }))
+        : num('days', 'For (days)', { min: '1', max: '365', step: '1', inputmode: 'numeric' });
+      var modeSel = h('select', { id: 'f-mode-' + i, onchange: function (ev) {
+        s.mode = ev.target.value;
+        if (s.mode === 'at' && !s.at.length) s.at.push({ when: 'breakfast-before', time: '08:00', min: '30' });
+        renderForm();
+      } }, h('option', { value: 'every' }, 'Every few hours'), h('option', { value: 'at' }, 'At set times or meals'));
+      modeSel.value = s.mode;
+      var stepEl = h('div', { class: 'step' },
         h('div', { class: 'steph' },
           h('span', null, form.steps.length > 1 ? 'Step ' + (i + 1) + ' ' : 'Doses ', h('small', { id: 'f-range-' + i })),
           form.steps.length > 1 ? h('button', { type: 'button', class: 'ghost danger', id: 'f-rm-' + i, 'aria-label': 'Remove step ' + (i + 1),
             onclick: function () { form.steps.splice(i, 1); renderForm(); } }, 'Remove') : null),
-        h('div', { class: 'trio' },
+        h('div', { class: 'field' }, h('label', { for: 'f-mode-' + i }, 'Timing'), modeSel));
+      if (s.mode === 'at') {
+        s.at.forEach(function (a, j) {
+          var key = i + '-' + j;
+          var whenSel = h('select', { id: 'f-when-' + key, 'aria-label': 'Dose ' + (j + 1) + ': when', onchange: function (ev) { a.when = ev.target.value; renderForm(); } },
+            h('option', { value: 'clock' }, 'At a clock time'));
+          MEALS.forEach(function (meal) {
+            ['before', 'with', 'after'].forEach(function (rel) { whenSel.append(h('option', { value: meal + '-' + rel }, cap(rel) + ' ' + meal)); });
+          });
+          whenSel.value = a.when;
+          var param = a.when === 'clock'
+            ? h('input', { type: 'time', id: 'f-time-' + key, 'aria-label': 'Dose ' + (j + 1) + ': clock time', value: a.time, oninput: function (ev) { a.time = ev.target.value; } })
+            : /-with$/.test(a.when) ? h('span')
+            : h('label', { class: 'minwrap' },
+                h('input', { type: 'number', id: 'f-min-' + key, 'aria-label': 'Dose ' + (j + 1) + ': minutes', min: '0', max: '240', step: '5', inputmode: 'numeric',
+                  value: a.min, oninput: function (ev) { a.min = ev.target.value; } }), 'min');
+          stepEl.append(h('div', { class: 'slotrow' }, whenSel, param,
+            s.at.length > 1 ? h('button', { type: 'button', class: 'ghost danger', id: 'f-rmt-' + key, 'aria-label': 'Remove dose ' + (j + 1),
+              onclick: function () { s.at.splice(j, 1); renderForm(); } }, '✕') : h('span')));
+        });
+        if (s.at.length < 12) stepEl.append(h('button', { type: 'button', class: 'ghost', id: 'f-addt-' + i, style: 'justify-self:start',
+          onclick: function () { s.at.push({ when: 'clock', time: '20:00', min: '30' }); renderForm(); } }, '+ Add another time'));
+        put(stepEl, daysField,
+          h('p', { class: 'note' }, 'Meal times are set in Settings: breakfast ' + slotLabel({ time: state.meals.breakfast }) +
+            ', lunch ' + slotLabel({ time: state.meals.lunch }) + ', dinner ' + slotLabel({ time: state.meals.dinner }) + '.'));
+      } else {
+        stepEl.append(h('div', { class: 'trio' },
           num('perDay', 'Times a day', { min: '1', max: '12', step: '1', inputmode: 'numeric' }),
           num('every', 'Every (hours)', { min: '0.25', max: '24', step: '0.25', inputmode: 'decimal' }),
-          open ? h('div', { class: 'field' }, h('label', null, 'For (days)'), h('input', { type: 'text', value: 'ongoing', disabled: true, 'aria-label': 'For days: ongoing' }))
-               : num('days', 'For (days)', { min: '1', max: '365', step: '1', inputmode: 'numeric' }))));
+          daysField));
+      }
+      formEl.appendChild(stepEl);
     });
     if (form.steps.length < MAX_STEPS) put(formEl,h('button', { type: 'button', class: 'secondary add', id: 'f-add-step', onclick: function () {
       var lastS = form.steps[form.steps.length - 1];
-      form.steps.push({ perDay: String(Math.max(1, (parseInt(lastS.perDay, 10) || 2) - 2) || 1), every: lastS.every, days: '7' });
+      form.steps.push({ mode: lastS.mode, perDay: String(Math.max(1, (parseInt(lastS.perDay, 10) || 2) - 2) || 1), every: lastS.every, days: '7',
+        at: JSON.parse(JSON.stringify(lastS.at)) });
       if (!(parseInt(lastS.days, 10) >= 1)) lastS.days = '7';
       renderForm();
     } }, '+ Add another step'));
@@ -1284,16 +1423,30 @@ textarea { min-height: 4.5rem; resize: vertical; }
       if (msg) return;
       var per = parseInt(s.perDay, 10), every = parseFloat(s.every), days = parseInt(s.days, 10);
       var open = i === form.steps.length - 1 && form.after === 'keep', where = form.steps.length > 1 ? 'Step ' + (i + 1) + ': ' : '';
-      if (!(per >= 1 && per <= 12)) msg = where + 'times a day must be from 1 to 12.';
+      var at = null;
+      if (s.mode === 'at') {
+        at = s.at.map(function (a) {
+          if (a.when === 'clock') { if (hm(a.time) == null) msg = msg || where + 'enter a clock time for each dose.'; return { time: a.time }; }
+          var bits = a.when.split('-'), min = bits[1] === 'with' ? 0 : parseInt(a.min, 10);
+          if (!(min >= 0 && min <= 240)) msg = msg || where + 'minutes before or after a meal must be from 0 to 240.';
+          return { meal: bits[0], rel: bits[1], min: min };
+        });
+        if (!at.length) msg = msg || where + 'add at least one time.';
+        per = at.length || 1; if (!(every >= 0.25 && every <= 24)) every = 3;
+      } else if (!(per >= 1 && per <= 12)) msg = where + 'times a day must be from 1 to 12.';
       else if (!(every >= 0.25 && every <= 24)) msg = where + 'hours between doses must be from 0.25 to 24.';
-      else if (!open && !(days >= 1 && days <= 365)) msg = where + 'days must be from 1 to 365.';
-      steps.push({ perDay: per, every: every, days: days >= 1 && days <= 365 ? days : 7 });
+      if (!msg && !open && !(days >= 1 && days <= 365)) msg = where + 'days must be from 1 to 365.';
+      var st = { perDay: per, every: every, days: days >= 1 && days <= 365 ? days : 7, mode: at ? 'at' : 'every' };
+      if (at) st.at = at;
+      steps.push(st);
     });
+    var picked = []; form.dow.forEach(function (on, d) { if (on) picked.push(d); });
+    if (!msg && !picked.length) msg = 'Pick at least one day of the week.';
     if (msg) { formErr = msg; renderForm(); var er = $('f-err'); if (er && er.scrollIntoView) er.scrollIntoView({ block: 'nearest' }); return; }
     var kind = KINDS.hasOwnProperty(form.kind) ? form.kind : 'other';
     var vals = { name: form.name.trim().slice(0, 40) || KINDS[kind].name, kind: kind, dose: form.dose.trim().slice(0, 30),
       eye: EYES[form.eye] ? form.eye : 'both', color: COLORS.indexOf(form.color) >= 0 ? form.color : 'teal',
-      start: form.start, steps: steps, after: form.after === 'end' ? 'end' : 'keep' };
+      start: form.start, steps: steps, after: form.after === 'end' ? 'end' : 'keep', dow: picked.length < 7 ? picked : null };
     var m = form.id ? find(form.id) : null;
     if (m) Object.assign(m, vals);
     else { vals.id = newId(); state.meds.push(vals); state.log[vals.id] = []; state.skips[vals.id] = []; }
