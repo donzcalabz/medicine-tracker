@@ -156,6 +156,7 @@ button.slot:hover, button.slot.editing { background: var(--accent-soft); }
 .secondary.danger { color: var(--danger); }
 .ghost { background: none; border: 0; padding: .4rem .5rem; margin: -.4rem -.5rem; border-radius: 8px; font-weight: 600; color: var(--accent); flex: none; }
 .ghost:hover { text-decoration: underline; }
+.earlier { justify-self: center; margin: 0; padding: .5rem .75rem; min-height: 2.75rem; }
 .add { border-style: dashed; background: none; }
 
 .panel { background: var(--bg); border-radius: 14px; padding: .8rem; display: grid; gap: .6rem; }
@@ -381,7 +382,7 @@ dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25r
 
   var state = defaults();
   var pending = false;          /* local changes not yet confirmed in the account */
-  var ui = { confirm: null, edit: null, editVal: '', editErr: '' };
+  var ui = { confirm: null, edit: null, editVal: '', editErr: '', earlier: null, earlierVal: '', earlierErr: '' };
   var lastStatus = {}, lastMinute = -1;
 
   try {
@@ -446,6 +447,30 @@ dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25r
     save(); render();
     toast('Logged at ' + fmtTime(now), function () { removeEntry(id, now); });
   }
+  /* log a dose that was already taken earlier today, at a time the person picks */
+  function startEarlier(id) {
+    var d = new Date();
+    ui.earlier = id; ui.earlierVal = pad(d.getHours()) + ':' + pad(d.getMinutes()); ui.earlierErr = '';
+    ui.edit = null; ui.confirm = null;
+    render();
+    var inp = $('earlier-time'); if (inp) inp.focus();
+  }
+  function logAt(id) {
+    if (!find(id)) return;
+    var m = /^(\d{1,2}):(\d{2})/.exec(ui.earlierVal || '');
+    if (!m) { ui.earlierErr = 'Enter a time.'; render(); return; }
+    var now = Date.now(), d = new Date(now);
+    d.setHours(+m[1], +m[2], 0, 0);
+    var t = d.getTime();
+    if (t > now) { ui.earlierErr = "That time hasn't happened yet today."; render(); return; }
+    var a = state.log[id] || (state.log[id] = []);
+    while (a.indexOf(t) >= 0) t++;
+    a.push(t); a.sort(function (x, y) { return x - y; });
+    ui.earlier = null; ui.confirm = null;
+    prune(now);
+    save(); render();
+    toast('Logged at ' + fmtTime(t), function () { removeEntry(id, t); });
+  }
   function removeEntry(id, t) {
     var a = state.log[id]; if (!a) return;
     state.log[id] = a.filter(function (x) { return x !== t; });
@@ -456,7 +481,7 @@ dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25r
     if (ui.edit && ui.edit.id === id && ui.edit.t === t) { ui.edit = null; render(); return; }
     var d = new Date(t);
     ui.edit = { id: id, t: t }; ui.editVal = pad(d.getHours()) + ':' + pad(d.getMinutes()); ui.editErr = '';
-    ui.confirm = null;
+    ui.confirm = null; ui.earlier = null;
     render();
   }
   function saveEdit() {
@@ -558,7 +583,15 @@ dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25r
       'You just logged ' + others[0].name + '. Different eye drops are usually spaced about 5 minutes apart.'));
 
     var act = h('div', { class: 'actions' });
-    if (ui.confirm === d.id) {
+    if (ui.earlier === d.id) {
+      act.append(h('div', { class: 'panel' },
+        h('label', { for: 'earlier-time' }, 'Time of this ' + noun + ' (today)'),
+        h('input', { type: 'time', id: 'earlier-time', value: ui.earlierVal, oninput: function (ev) { ui.earlierVal = ev.target.value; } }),
+        ui.earlierErr ? h('p', { class: 'err' }, ui.earlierErr) : null,
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'secondary', id: 'earlier-cancel', onclick: function () { ui.earlier = null; render(); } }, 'Cancel'),
+          h('button', { type: 'button', class: 'primary', id: 'earlier-save', onclick: function () { logAt(d.id); } }, 'Log at this time'))));
+    } else if (ui.confirm === d.id) {
       act.append(
         h('p', { class: 'note warn' }, p.status === 'done'
           ? 'You already logged all ' + d.perDay + ' for today. Log one more?'
@@ -571,6 +604,10 @@ dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25r
     } else {
       act.append(h('button', { type: 'button', class: 'primary', id: 'log-' + d.id, onclick: function () { logDrop(d.id); } },
         KINDS[d.kind].did + (p.today.length < d.perDay ? ' (' + (p.today.length + 1) + ' of ' + d.perDay + ')' : '')));
+    }
+    if (ui.earlier !== d.id && ui.confirm !== d.id) {
+      act.append(h('button', { type: 'button', class: 'ghost earlier', id: 'earlier-' + d.id, onclick: function () { startEarlier(d.id); } },
+        'Already took it? Set the time'));
     }
     el.append(act);
     return el;

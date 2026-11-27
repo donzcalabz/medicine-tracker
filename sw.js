@@ -1,4 +1,4 @@
-const CACHE = 'medicine-tracker-v1';
+const CACHE = 'medicine-tracker-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -21,6 +21,25 @@ self.addEventListener('fetch', (e) => {
   const fonts = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (!sameOrigin && !fonts) return;
 
+  // The page itself: newest version when online, saved copy when offline or slow.
+  if (req.mode === 'navigate') {
+    e.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      try {
+        const res = await Promise.race([
+          fetch(req),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('slow network')), 3000)),
+        ]);
+        if (res && res.ok) cache.put('./index.html', res.clone());
+        return res;
+      } catch (err) {
+        return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // Everything else: saved copy first, refreshed in the background.
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const hit = await cache.match(req, { ignoreSearch: sameOrigin });
@@ -29,10 +48,6 @@ self.addEventListener('fetch', (e) => {
       return res;
     });
     if (hit) { fresh.catch(() => {}); return hit; }
-    try { return await fresh; }
-    catch (err) {
-      if (req.mode === 'navigate') { const page = await cache.match('./index.html'); if (page) return page; }
-      throw err;
-    }
+    return fresh;
   })());
 });
