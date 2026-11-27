@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Medicine Tracker</title>
-<meta name="description" content="Countdown to the next dose of each medicine, a tap to log it, and a 7-day record.">
+<title>Hygieia</title>
+<meta name="description" content="Hygieia, a medicine tracker: dose countdowns, a calendar of what you took, and stepped schedules.">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#EAF1F4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B181E" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Medicines">
+<meta name="apple-mobile-web-app-title" content="Hygieia">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
@@ -42,6 +42,8 @@ button, select, input { touch-action: manipulation; }
   --danger: #B3261E;
   --scrim: rgba(8, 22, 28, .55);
   --shadow: 0 10px 28px rgba(18, 48, 58, .22), 0 2px 6px rgba(18, 48, 58, .12);
+  /* brand: the opening screen and logo look the same in light and dark */
+  --brand: #0B7A8A; --brand-ink: #FFFFFF; --brand-soft: #BFE6EC;
   /* medicine colors */
   --c-teal: #0B7A8A; --c-blue: #2563C9; --c-violet: #6D4BC4; --c-pink: #C2377F;
   --c-red: #C0392B; --c-orange: #C2620A; --c-green: #2E7D32; --c-slate: #4A5F6A;
@@ -94,7 +96,36 @@ button { cursor: pointer; }
 /* screen header */
 .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-h1 { font-family: var(--font-display); font-weight: 700; font-size: 1.9rem; line-height: 1.1; letter-spacing: -.02em; }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: 1.9rem; line-height: 1.1; letter-spacing: -.02em; display: flex; align-items: center; gap: .5rem; }
+.logo { display: block; flex: none; }
+.logo svg { display: block; width: 2.3rem; height: 2.3rem; }
+
+/* opening screen: the drop falls into the bowl, then the app appears */
+#splash {
+  position: fixed; inset: 0; z-index: 50; background: var(--brand); color: var(--brand-ink);
+  display: grid; place-items: center; text-align: center; transition: opacity .4s ease;
+}
+#splash.out { opacity: 0; pointer-events: none; }
+#splash .inner { display: grid; justify-items: center; gap: 1.1rem; margin-top: -2.5rem; }
+#splash svg { width: 8.25rem; height: 8.25rem; overflow: visible; }
+#splash .name { font-family: var(--font-display); font-weight: 700; font-size: 2.9rem; line-height: 1; letter-spacing: -.02em; }
+#splash .tagline { font-size: 1rem; opacity: .8; }
+.sp-drop { fill: var(--brand-soft); transform-box: fill-box; transform-origin: 50% 100%; animation: sp-fall 1.5s cubic-bezier(.5, 0, .9, .6) both; }
+.sp-bowl { fill: var(--brand-ink); animation: sp-catch 1.5s ease-out both; }
+@keyframes sp-fall {
+  0% { transform: translateY(-150px); opacity: 0; }
+  12% { opacity: 1; }
+  52% { transform: translateY(96px) scale(1); opacity: 1; }
+  60% { transform: translateY(104px) scale(.5); opacity: 0; }
+  61% { transform: translateY(0) scale(.6); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes sp-catch {
+  0%, 52% { transform: translateY(0); }
+  62% { transform: translateY(7px); }
+  78%, 100% { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) { .sp-drop, .sp-bowl { animation: none; } }
 .summary { font-weight: 600; font-size: .92rem; font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
 .summary b { display: block; color: var(--due); font-weight: 600; }
 
@@ -298,11 +329,26 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
 </style>
 </head>
 <body>
+<div id="splash" aria-hidden="true">
+  <div class="inner">
+    <svg viewBox="60 60 392 420">
+      <path class="sp-drop" d="M256 84c0 0-56 66-56 104a56 56 0 0 0 112 0c0-38-56-104-56-104Z"/>
+      <g class="sp-bowl">
+        <path d="M128 276h256a128 128 0 0 1-256 0Z"/>
+        <path d="M238 396h36v36h-36Z"/>
+        <rect x="186" y="428" width="140" height="26" rx="13"/>
+      </g>
+    </svg>
+    <div class="name">Hygieia</div>
+    <div class="tagline">Medicine tracker</div>
+  </div>
+</div>
+
 <div class="wrap">
   <header class="top">
     <div>
       <p class="eyebrow" id="eyebrow"></p>
-      <h1 id="title">Medicines</h1>
+      <h1 id="title">Hygieia</h1>
     </div>
     <p class="summary" id="summary"></p>
   </header>
@@ -353,6 +399,9 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
       icon: '<path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z"/>' }
   };
   var KIND_ORDER = ['drops', 'tablet', 'liquid', 'inhaler', 'injection', 'cream', 'other'];
+  var LOGO = '<svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="120" fill="var(--brand)"/>' +
+    '<g transform="translate(256 262) scale(.74) translate(-256 -270)"><path fill="var(--brand-soft)" d="M256 84c0 0-56 66-56 104a56 56 0 0 0 112 0c0-38-56-104-56-104Z"/>' +
+    '<g fill="var(--brand-ink)"><path d="M128 276h256a128 128 0 0 1-256 0Z"/><path d="M238 396h36v36h-36Z"/><rect x="186" y="428" width="140" height="26" rx="13"/></g></g></svg>';
   function iconSvg(kind) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + KINDS[kind].icon + '</svg>'; }
 
   /* ---------- helpers ---------- */
@@ -799,7 +848,7 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
 
   function renderToday(now) {
     $('eyebrow').textContent = new Intl.DateTimeFormat([], { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(now));
-    $('title').textContent = 'Medicines';
+    var ttl = $('title'); ttl.textContent = ''; ttl.append(h('span', { class: 'logo', html: LOGO }), 'Hygieia');
     var open = openId(), took = 0, target = 0, due = 0, shown = 0;
     state.meds.forEach(function (m) {
       var p = plan(m, now);
@@ -1308,6 +1357,12 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
   }
 
   /* ---------- go ---------- */
+  (function () {
+    var sp = $('splash'); if (!sp) return;
+    var still = false;
+    try { still = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+    setTimeout(function () { sp.classList.add('out'); setTimeout(function () { sp.remove(); }, 450); }, still ? 800 : 2100);
+  })();
   render();
   setInterval(tick, 1000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
