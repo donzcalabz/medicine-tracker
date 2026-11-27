@@ -300,24 +300,23 @@ textarea { min-height: 4.5rem; resize: vertical; }
 #toast button { background: none; border: 0; padding: .2rem .1rem; font-weight: 700; color: inherit; text-decoration: underline; }
 
 /* medicine form */
-dialog {
-  border: 0; border-radius: 20px; padding: 1.1rem;
-  width: min(27rem, calc(100vw - 32px)); max-height: calc(100% - 32px); overflow: auto;
-  background: var(--surface); color: var(--ink);
+/* the form is its own page, so the only thing that scrolls is the page itself */
+.editor { display: grid; gap: .8rem; min-width: 0; }
+.editor h2 { font-family: var(--font-display); font-weight: 700; font-size: 1.6rem; letter-spacing: -.02em; }
+.editor h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; margin-top: .2rem; }
+.editor .savebar {
+  position: sticky; bottom: calc(.75rem + env(safe-area-inset-bottom, 0px)); z-index: 5;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: .45rem; box-shadow: var(--shadow);
 }
-dialog::backdrop { background: var(--scrim); }
-dialog form { display: grid; gap: .8rem; }
-dialog h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; }
-dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; margin-top: .2rem; }
 .field { display: grid; gap: .3rem; min-width: 0; border: 0; padding: 0; margin: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
-.swatches { display: flex; flex-wrap: wrap; gap: .55rem; padding: .2rem; }
-.swatch { position: relative; width: 2.3rem; height: 2.3rem; }
+.swatches { display: flex; flex-wrap: wrap; gap: .45rem; padding: .3rem .2rem; }
+.swatch { position: relative; width: 2.05rem; height: 2.05rem; }
 .swatch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .swatch span { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--med); }
 .swatch input:checked + span { outline: 3px solid var(--med); outline-offset: 3px; }
 .swatch input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px; }
-.step { background: var(--bg); border-radius: 14px; padding: .65rem; display: grid; gap: .5rem; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: .65rem; display: grid; gap: .5rem; }
 .steph { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; font-family: var(--font-display); font-weight: 600; font-size: .95rem; }
 .steph small { font-family: var(--font-body); font-weight: 400; font-size: .78rem; color: var(--muted); }
 .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
@@ -353,6 +352,7 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
     <p class="summary" id="summary"></p>
   </header>
   <main id="app"></main>
+  <form id="dlg-form" class="editor" aria-labelledby="dlg-title" novalidate hidden></form>
 </div>
 
 <nav class="tabs" aria-label="Screens">
@@ -369,9 +369,6 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
 
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
-<dialog id="dlg" aria-labelledby="dlg-title">
-  <form id="dlg-form" novalidate></form>
-</dialog>
 
 <script>
 (function () {
@@ -424,6 +421,10 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
       el.append(c.nodeType ? c : document.createTextNode(String(c)));
     }
     return el;
+  }
+  /* append children, leaving out the empty ones (a bare append would print "null") */
+  function put(parent) {
+    for (var i = 1; i < arguments.length; i++) if (arguments[i] != null && arguments[i] !== false) parent.append(arguments[i]);
   }
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -1134,7 +1135,13 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
   }
 
   /* ---------- medicine form ---------- */
-  var dlg = $('dlg'), formEl = $('dlg-form'), form = null, delArmed = false, formErr = '';
+  var formEl = $('dlg-form'), form = null, delArmed = false, formErr = '', backScroll = 0;
+  function showEditor(on) {
+    formEl.hidden = !on;
+    app.hidden = on;
+    document.querySelector('.top').hidden = on;
+    document.querySelector('.tabs').hidden = on;
+  }
   function nextColor() {
     for (var i = 0; i < COLORS.length; i++) {
       var used = state.meds.some(function (m) { return m.color === COLORS[i]; });
@@ -1150,10 +1157,18 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
     form.steps = form.steps.map(function (s) { return { perDay: String(s.perDay), every: String(s.every), days: String(s.days) }; });
     delArmed = false; formErr = '';
     renderForm();
-    if (dlg.showModal) { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
-    dlg.scrollTop = 0;
+    /* nothing is focused on open, so no picker or keyboard pops up by itself */
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    backScroll = window.scrollY || 0;
+    hideToast();
+    showEditor(true);
+    try { window.scrollTo(0, 0); } catch (e) {}
   }
-  function closeDialog() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  function closeDialog() {
+    showEditor(false);
+    form = null;
+    try { window.scrollTo(0, backScroll); } catch (e) {}
+  }
   function stepDates() {
     var s0 = parseDay(form.start), acc = 0, out = [], ok = !isNaN(s0);
     form.steps.forEach(function (s, i) {
@@ -1176,7 +1191,8 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
       : 'Fill in the days for each step to see the end date.';
   }
   function renderForm() {
-    var act = document.activeElement, fid = act && formEl.contains(act) ? act.id : '';
+    /* keep the cursor where it was, except on a dropdown: refocusing one reopens its picker on a phone */
+    var act = document.activeElement, fid = act && formEl.contains(act) && act.tagName !== 'SELECT' ? act.id : '';
     var k = KINDS[form.kind];
     formEl.textContent = '';
     var kindSel = h('select', { id: 'f-kind', onchange: function (ev) { form.kind = ev.target.value; renderForm(); } });
@@ -1196,7 +1212,7 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
       h('option', { value: 'keep' }, 'Keep going'), h('option', { value: 'end' }, 'End this medicine'));
     afterSel.value = form.after;
 
-    formEl.append(
+    put(formEl,
       h('h2', { id: 'dlg-title' }, form.id ? 'Edit medicine' : 'Add a medicine'),
       h('div', { class: 'field' }, h('label', { for: 'f-kind' }, 'Type'), kindSel),
       h('div', { class: 'field' }, h('label', { for: 'f-name' }, 'Name'),
@@ -1218,7 +1234,7 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
         return h('div', { class: 'field' }, h('label', { for: id }, label),
           h('input', Object.assign({ type: 'number', id: id, value: s[key], oninput: function (ev) { s[key] = ev.target.value; refreshDates(); } }, attrs)));
       }
-      formEl.append(h('div', { class: 'step' },
+      put(formEl,h('div', { class: 'step' },
         h('div', { class: 'steph' },
           h('span', null, form.steps.length > 1 ? 'Step ' + (i + 1) + ' ' : 'Doses ', h('small', { id: 'f-range-' + i })),
           form.steps.length > 1 ? h('button', { type: 'button', class: 'ghost danger', id: 'f-rm-' + i, 'aria-label': 'Remove step ' + (i + 1),
@@ -1229,18 +1245,18 @@ dialog h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05r
           open ? h('div', { class: 'field' }, h('label', null, 'For (days)'), h('input', { type: 'text', value: 'ongoing', disabled: true, 'aria-label': 'For days: ongoing' }))
                : num('days', 'For (days)', { min: '1', max: '365', step: '1', inputmode: 'numeric' }))));
     });
-    if (form.steps.length < MAX_STEPS) formEl.append(h('button', { type: 'button', class: 'secondary add', id: 'f-add-step', onclick: function () {
+    if (form.steps.length < MAX_STEPS) put(formEl,h('button', { type: 'button', class: 'secondary add', id: 'f-add-step', onclick: function () {
       var lastS = form.steps[form.steps.length - 1];
       form.steps.push({ perDay: String(Math.max(1, (parseInt(lastS.perDay, 10) || 2) - 2) || 1), every: lastS.every, days: '7' });
       if (!(parseInt(lastS.days, 10) >= 1)) lastS.days = '7';
       renderForm();
     } }, '+ Add another step'));
 
-    formEl.append(
+    put(formEl,
       h('div', { class: 'field' }, h('label', { for: 'f-after' }, 'After the last step'), afterSel),
       h('p', { class: 'endbox', id: 'f-end' }),
       formErr ? h('p', { class: 'err', id: 'f-err' }, formErr) : null,
-      h('div', { class: 'row' },
+      h('div', { class: 'row savebar' },
         h('button', { type: 'button', class: 'secondary', id: 'f-cancel', onclick: closeDialog }, 'Cancel'),
         h('button', { type: 'submit', class: 'primary', id: 'f-save' }, 'Save')),
       form.id ? h('button', { type: 'button', class: 'secondary danger', id: 'f-delete', onclick: function () {
