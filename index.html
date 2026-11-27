@@ -305,6 +305,20 @@ textarea { min-height: 4.5rem; resize: vertical; }
 }
 #toast button { background: none; border: 0; padding: .2rem .1rem; font-weight: 700; color: inherit; text-decoration: underline; }
 
+/* due alarm: covers the screen until answered */
+#alarm { position: fixed; inset: 0; z-index: 30; background: var(--scrim); display: grid; place-items: center; padding: 16px; }
+.alarmcard {
+  width: min(24rem, 100%); background: var(--surface); border-radius: 22px; padding: 1.2rem; box-shadow: var(--shadow);
+  display: grid; gap: .8rem; justify-items: center; text-align: center; border-top: 6px solid var(--due);
+}
+.alarmcard .chip { width: 3.6rem; height: 3.6rem; border-radius: 18px; animation: alarm-pulse 1s ease-in-out infinite alternate; }
+.alarmcard .chip svg { width: 2.1rem; height: 2.1rem; }
+.alarmcard .eyebrow { color: var(--due); }
+.alarmcard h2 { font-family: var(--font-display); font-weight: 700; font-size: 1.6rem; line-height: 1.15; overflow-wrap: anywhere; }
+.alarmcard .row { width: 100%; }
+@keyframes alarm-pulse { from { transform: scale(1); } to { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .alarmcard .chip { animation: none; } }
+
 /* medicine form */
 /* the form is its own page, so the only thing that scrolls is the page itself */
 .editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; min-width: 0; }
@@ -386,6 +400,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
 </nav>
 
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="alarm" role="alertdialog" aria-modal="true" aria-labelledby="alarm-title" hidden></div>
 
 
 <script>
@@ -1064,8 +1079,9 @@ textarea { min-height: 4.5rem; resize: vertical; }
     } });
     app.append(h('section', { class: 'group' },
       h('h2', null, 'Reminders'),
-      h('label', { class: 'check', for: 'chime' }, cb, 'Chime when a dose is due'),
-      h('p', null, 'The chime only plays while the app is open. For a reminder when it is closed, pair it with a phone alarm.')));
+      h('label', { class: 'check', for: 'chime' }, cb, 'Sound when a dose is due'),
+      h('p', null, 'When a dose comes due while the app is open, an alarm covers the screen until you answer it. The app cannot alert you while it is closed, so pair it with a phone alarm.'),
+      h('button', { type: 'button', class: 'secondary', id: 'alarm-test', onclick: function () { armAudio(); chime(); toast('That is the alarm sound. If you heard nothing, check the silent switch and volume.'); } }, 'Test the sound')));
 
     var meals = h('section', { class: 'group' },
       h('h2', null, 'Meal times'),
@@ -1175,7 +1191,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
     var now = Date.now(), need = false;
     state.meds.forEach(function (m) {
       var p = plan(m, now), was = lastStatus[m.id];
-      if (was && was !== p.status) { need = true; if (was === 'wait' && p.status === 'due') chime(); }
+      if (was && was !== p.status) { need = true; if (was === 'wait' && p.status === 'due') ring(m.id); }
       if (p.status !== 'wait') return;
       var c = app.querySelector('[data-count="' + m.id + '"]');
       if (c) c.textContent = fmtCount(p.dueAt - now);
@@ -1184,6 +1200,7 @@ textarea { min-height: 4.5rem; resize: vertical; }
     });
     if (Math.floor(now / 60000) !== lastMinute && !isTyping()) need = true;
     if (need) render();
+    if (alarmQ.length) syncAlarm(now);
   }
   ['today', 'calendar', 'settings'].forEach(function (t) {
     $('tab-' + t).addEventListener('click', function () { setTab(t); });
@@ -1225,6 +1242,45 @@ textarea { min-height: 4.5rem; resize: vertical; }
         o.start(t); o.stop(t + 0.65);
       });
     } catch (e) {}
+  }
+
+  /* ---------- due alarm (while the app is open) ---------- */
+  var alarmQ = [], alarmEl = $('alarm'), alarmShown = null, alarmTimer = 0, alarmUntil = 0;
+  function ring(id) {
+    if (alarmQ.indexOf(id) < 0) alarmQ.push(id);
+    alarmUntil = Date.now() + 3 * 60000;          /* the sound repeats for up to 3 minutes */
+    chime();
+    if (!alarmTimer) alarmTimer = setInterval(function () {
+      if (!alarmQ.length || Date.now() > alarmUntil) { clearInterval(alarmTimer); alarmTimer = 0; return; }
+      chime();
+    }, 4000);
+    syncAlarm(Date.now());
+  }
+  function dismissAlarm(id) {
+    alarmQ = alarmQ.filter(function (x) { return x !== id; });
+    syncAlarm(Date.now());
+  }
+  function syncAlarm(now) {
+    /* drop medicines that are no longer due (logged, skipped, deleted) */
+    alarmQ = alarmQ.filter(function (id) { var m = find(id); return m && plan(m, now).status === 'due'; });
+    var id = alarmQ[0] || null;
+    if (!id) { alarmShown = null; alarmEl.hidden = true; alarmEl.textContent = ''; return; }
+    if (id === alarmShown) return;
+    alarmShown = id;
+    var m = find(id), p = plan(m, now), noun = KINDS[m.kind].noun;
+    var detail = [p.label ? cap(p.label) : '', m.dose, 'Due at ' + fmtTime(p.dueAt || now)].filter(Boolean).join(' · ');
+    alarmEl.textContent = '';
+    alarmEl.append(h('div', { class: 'alarmcard', style: '--med:var(--c-' + m.color + ')' },
+      h('span', { class: 'chip', html: iconSvg(m.kind) }),
+      h('p', { class: 'eyebrow' }, 'Time for your ' + noun + (alarmQ.length > 1 ? ' · 1 of ' + alarmQ.length : '')),
+      h('h2', { id: 'alarm-title' }, m.name),
+      h('p', { class: 'sub' }, detail),
+      h('button', { type: 'button', class: 'primary', id: 'alarm-log', onclick: function () { logDrop(id, true); dismissAlarm(id); } }, KINDS[m.kind].did),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'secondary', id: 'alarm-skip', onclick: function () { skipDose(id); dismissAlarm(id); } }, 'Skip'),
+        h('button', { type: 'button', class: 'secondary', id: 'alarm-later', onclick: function () { dismissAlarm(id); } }, 'Later'))));
+    alarmEl.hidden = false;
+    var b = $('alarm-log'); if (b) b.focus({ preventScroll: true });
   }
 
   /* ---------- medicine form ---------- */
