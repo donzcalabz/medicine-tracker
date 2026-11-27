@@ -74,6 +74,8 @@ button, select, input { touch-action: manipulation; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* the page only ever moves up and down */
+html, body { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
 body {
   background: var(--bg); color: var(--ink);
   font-family: var(--font-body); font-size: 16px; line-height: 1.45;
@@ -90,7 +92,8 @@ button { cursor: pointer; }
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   padding-block: 1.25rem 7.5rem;
-  display: grid; gap: .9rem;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem;
+  touch-action: pan-y;
 }
 
 /* screen header */
@@ -129,7 +132,7 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: 1.9rem; line
 .summary { font-weight: 600; font-size: .92rem; font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
 .summary b { display: block; color: var(--due); font-weight: 600; }
 
-#app { display: grid; gap: .5rem; min-width: 0; }
+#app { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; min-width: 0; }
 
 /* medicine row and its opened body */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; min-width: 0; }
@@ -224,9 +227,12 @@ button.slot:hover, button.slot.editing { background: var(--accent-soft); }
 .panel label, .field label, .field legend { font-size: .88rem; font-weight: 600; }
 .panel .row > .secondary, .panel .row > .primary { min-height: 2.75rem; padding: .5rem .8rem; }
 input[type="time"], input[type="date"], input[type="text"], input[type="number"], select, textarea {
-  width: 100%; min-height: 2.75rem; padding: .5rem .7rem; border-radius: 10px;
+  display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 2.75rem; padding: .5rem .7rem; border-radius: 10px;
   border: 1px solid var(--line); background: var(--surface); font-size: 16px;
 }
+/* iPhone gives date and time fields their own width, which can push the page sideways */
+input[type="date"], input[type="time"] { -webkit-appearance: none; appearance: none; text-align: left; }
+input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-date-and-time-value { text-align: left; }
 textarea { min-height: 4.5rem; resize: vertical; }
 .err { font-size: .88rem; color: var(--danger); }
 
@@ -301,14 +307,14 @@ textarea { min-height: 4.5rem; resize: vertical; }
 
 /* medicine form */
 /* the form is its own page, so the only thing that scrolls is the page itself */
-.editor { display: grid; gap: .8rem; min-width: 0; }
+.editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; min-width: 0; }
 .editor h2 { font-family: var(--font-display); font-weight: 700; font-size: 1.6rem; letter-spacing: -.02em; }
 .editor h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; margin-top: .2rem; }
 .editor .savebar {
   position: sticky; bottom: calc(.75rem + env(safe-area-inset-bottom, 0px)); z-index: 5;
   background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: .45rem; box-shadow: var(--shadow);
 }
-.field { display: grid; gap: .3rem; min-width: 0; border: 0; padding: 0; margin: 0; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; border: 0; padding: 0; margin: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .swatches { display: flex; flex-wrap: wrap; gap: .45rem; padding: .3rem .2rem; }
 .swatch { position: relative; width: 2.05rem; height: 2.05rem; }
